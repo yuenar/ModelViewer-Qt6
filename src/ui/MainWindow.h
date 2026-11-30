@@ -120,6 +120,8 @@ class MainWindow : public QMainWindow {
   bool saveScreenshotTo(const QString& path);
   /// @brief 导出当前视口的性能诊断报告
   bool saveDiagnosticsReport(const QString& path);
+  /// @brief 导出诊断包（日志 + 环境快照 + 场景描述，压缩为 zip）
+  bool saveDiagnosticPackage(const QString& path);
   void selectMesh(int index);
   void applyViewPreset(int preset);
   void applyDisplayStyle(int style);
@@ -238,6 +240,7 @@ class MainWindow : public QMainWindow {
   void onDeleteObject();
   void onFileAssociations();
   void onPreferences();
+  void onExportDiagnosticPackage();
 
  private:
   struct Document {

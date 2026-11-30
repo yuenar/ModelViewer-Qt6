@@ -11,6 +11,9 @@
 #include "../loader/ModelLoader.h"
 #include "../loader/ModelExporter.h"
 #include "../core/ParametricSurface.h"
+#include "../core/Log.h"
+
+#include <QtCore/private/qzipwriter_p.h>
 
 #include <QAction>
 #include <QActionGroup>
@@ -1698,6 +1701,40 @@ void MainWindow::setupMenus() {
     connect(preferencesAction, &QAction::triggered, this,
             &MainWindow::onPreferences);
 
+    QMenu* logMenu = toolsMenu->addMenu("&Log Level");
+    auto* logGroup = new QActionGroup(this);
+    logGroup->setExclusive(true);
+    const struct {
+      const char* name;
+      Log::Level level;
+    } logLevels[] = {
+        {"&Debug", Log::Level::Debug},
+        {"&Info", Log::Level::Info},
+        {"&Warning", Log::Level::Warning},
+        {"&Error", Log::Level::Error},
+    };
+    for (const auto& def : logLevels) {
+      QAction* action = logMenu->addAction(QString::fromLatin1(def.name));
+      action->setCheckable(true);
+      action->setData(int(def.level));
+      action->setChecked(Log::level() == def.level);
+      logGroup->addAction(action);
+    }
+    connect(logGroup, &QActionGroup::triggered, this, [this](QAction* action) {
+      const Log::Level level = Log::Level(action->data().toInt());
+      Log::setLevel(level);
+      qInfo().noquote() << "Log level changed to" << Log::levelName(level);
+      statusBar()->showMessage(
+          QString("Log level: %1").arg(Log::levelName(level)), 3000);
+    });
+
+    QAction* diagnosticPackageAction =
+        toolsMenu->addAction("Export Diagnostic &Package...");
+    diagnosticPackageAction->setStatusTip(
+        "Create a zip with logs, environment snapshot and scene description");
+    connect(diagnosticPackageAction, &QAction::triggered, this,
+            &MainWindow::onExportDiagnosticPackage);
+
     QAction* associationsAction = toolsMenu->addAction("File &Associations...");
     connect(associationsAction, &QAction::triggered, this,
             &MainWindow::onFileAssociations);
@@ -3344,6 +3381,27 @@ void MainWindow::onPreferences() {
     syncUiToCurrentDocument();
 }
 
+void MainWindow::onExportDiagnosticPackage() {
+    const QString suggested =
+        QString("ModelViewer_diagnostics_%1.zip")
+            .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
+    const QString path = QFileDialog::getSaveFileName(
+        this, "Export Diagnostic Package", suggested,
+        "Zip Archives (*.zip);;All Files (*)");
+    if (path.isEmpty()) {
+        return;
+    }
+    if (saveDiagnosticPackage(path)) {
+        QMessageBox::information(
+            this, "Export Diagnostic Package",
+            QString("Package saved:\n%1\n\nLog file:\n%2")
+                .arg(path, Log::logFilePath()));
+    } else {
+        QMessageBox::warning(this, "Export Diagnostic Package",
+                             QString("Failed to write package:\n%1").arg(path));
+    }
+}
+
 QAction* MainWindow::modeAction(int mode) const {
     for (QAction* action : m_modeActions) {
         if (action->data().toInt() == mode) {
@@ -4632,8 +4690,12 @@ void MainWindow::onLoadFinished() {
     }
 
     if (asset.meshes.isEmpty()) {
-        QMessageBox::warning(this, "Load Model",
-                             QString("Failed to load model:\n%1").arg(path));
+        const QString reason =
+            asset.errorMessage.isEmpty()
+                ? QString("Failed to load model:\n%1").arg(path)
+                : asset.errorMessage;
+        qCritical().noquote() << reason;
+        QMessageBox::warning(this, "Load Model", reason);
         statusBar()->showMessage("Load failed", 3000);
         m_tabs->setTabText(target, "Untitled");
         m_hasPendingProject = false;
@@ -5208,4 +5270,55 @@ bool MainWindow::saveDiagnosticsReport(const QString& path) {
         return false;
     }
     return file.write(m_rhiWidget->diagnosticsReport().toUtf8()) >= 0;
+}
+
+bool MainWindow::saveDiagnosticPackage(const QString& path) {
+    if (path.isEmpty()) {
+        return false;
+    }
+
+    QString environment = Log::environmentSnapshot();
+    if (m_rhiWidget) {
+        environment += "\n\n[Renderer]\n" + m_rhiWidget->graphicsInfo();
+        environment += "\n\n[Render statistics]\n" +
+                       m_rhiWidget->renderStatsText();
+    }
+    const GlobalPreferences prefs = currentPreferences();
+    environment +=
+        QString("\n\n[Preferences]\n"
+                "renderMode=%1\ndisplayStyle=%2\nmsaa=%3\nfxaa=%4\nao=%5\n"
+                "tonemap=%6\nexposure=%7\nmeasureUnit=%8\ngizmoMode=%9\n"
+                "gizmoLocal=%10\n")
+            .arg(prefs.renderMode)
+            .arg(prefs.displayStyle)
+            .arg(prefs.msaa)
+            .arg(prefs.fxaa)
+            .arg(prefs.ao)
+            .arg(prefs.tonemap)
+            .arg(double(prefs.exposure), 0, 'f', 3)
+            .arg(prefs.measureUnit)
+            .arg(prefs.gizmoMode)
+            .arg(prefs.gizmoLocal);
+
+    const QByteArray logData = Log::recentLines(1000).join('\n').toUtf8();
+    const QByteArray sceneData =
+        QJsonDocument(captureSceneState()).toJson(QJsonDocument::Indented);
+
+    QZipWriter zip(path);
+    if (!zip.isWritable()) {
+        qWarning() << "Diagnostic package is not writable:" << path;
+        return false;
+    }
+    zip.addFile("environment.txt", environment.toUtf8());
+    zip.addFile("log.txt", logData);
+    zip.addFile("scene.json", sceneData);
+    zip.close();
+
+    const bool ok = zip.status() == QZipWriter::NoError;
+    if (ok) {
+        qInfo().noquote() << "Diagnostic package exported:" << path;
+    } else {
+        qWarning() << "Diagnostic package failed:" << path;
+    }
+    return ok;
 }

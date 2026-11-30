@@ -41,8 +41,12 @@ bool ShaderEditor::compileAndApply(RhiWidget* view, const QString& sourcePath,
     QFile file(sourcePath);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         if (error) {
-            *error = "Cannot open shader: " + sourcePath;
+            *error = QString("Cannot open shader: %1 (%2)\n"
+                             "Check the file path and read permissions.")
+                         .arg(sourcePath, file.errorString());
         }
+        qWarning().noquote() << "Shader open failed:" << sourcePath
+                             << file.errorString();
         return false;
     }
 
@@ -54,6 +58,8 @@ bool ShaderEditor::compileAndApply(RhiWidget* view, const QString& sourcePath,
         if (error) {
             *error = compileError;
         }
+        qCritical().noquote() << QString("Shader compilation failed: %1\n%2")
+                                     .arg(sourcePath, compileError);
         return false;
     }
 

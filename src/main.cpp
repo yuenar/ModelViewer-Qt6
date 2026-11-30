@@ -21,6 +21,7 @@
 #include <QTimer>
 #include <QDebug>
 #include <cstdio>
+#include "core/Log.h"
 #include "ui/MainWindow.h"
 
 /// @brief ModelViewer 应用程序入口点
@@ -43,6 +44,9 @@ int main(int argc, char* argv[]) {
   QApplication::setOrganizationName("ModelViewerProject");
   QApplication::setApplicationName("ModelViewer");
   QApplication::setApplicationVersion("1.1.0");
+
+  Log::install();
+  qInfo().noquote() << "Environment:\n" + Log::environmentSnapshot();
 
   QCommandLineParser parser;
   parser.setApplicationDescription("ModelViewer Qt6 RHI");
@@ -79,6 +83,9 @@ int main(int argc, char* argv[]) {
   QCommandLineOption statsOption("stats", "Print render statistics before screenshot.");
   QCommandLineOption diagnosticsOption(
       "diagnostics", "Write a performance diagnostics report and continue.", "file");
+  QCommandLineOption diagnosticPackageOption(
+      "diagnostic-package",
+      "Write a diagnostics zip (logs/environment/scene) and continue.", "file");
   QCommandLineOption animateOption("animate", "Play the first animation clip.");
   QCommandLineOption animTimeOption(
       "anim-time", "Set animation time in seconds (deterministic screenshot).", "sec", "-1");
@@ -130,6 +137,7 @@ int main(int argc, char* argv[]) {
   parser.addOption(exposureOption);
   parser.addOption(statsOption);
   parser.addOption(diagnosticsOption);
+  parser.addOption(diagnosticPackageOption);
   parser.addOption(animateOption);
   parser.addOption(animTimeOption);
   parser.addOption(scriptOption);
@@ -263,7 +271,8 @@ int main(int argc, char* argv[]) {
                             &animTimeOption, &scriptOption,
                             &sceneExportOption, &sceneImportOption,
                             &projectExportOption, &shaderOption,
-                            &modelPaths]() {
+                            &diagnosticPackageOption, &screenshotOption,
+                            &exportOption, &modelPaths]() {
     if (modelPaths.size() > 1) {
       window.setMultiView(true);
     }
@@ -333,6 +342,12 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(projectExportOption)) {
       window.saveProjectTo(parser.value(projectExportOption), false);
     }
+    if (parser.isSet(diagnosticPackageOption)) {
+      window.saveDiagnosticPackage(parser.value(diagnosticPackageOption));
+      if (!parser.isSet(screenshotOption) && !parser.isSet(exportOption)) {
+        QTimer::singleShot(150, qApp, &QApplication::quit);
+      }
+    }
   };
 
   auto captureAndQuit = [&window, &parser, &screenshotOption, &statsOption,
@@ -384,7 +399,8 @@ int main(int argc, char* argv[]) {
   }
 
   // 安全兜底：避免加载失败导致进程悬挂
-  if (parser.isSet(screenshotOption) || parser.isSet(exportOption)) {
+  if (parser.isSet(screenshotOption) || parser.isSet(exportOption) ||
+      parser.isSet(diagnosticPackageOption)) {
     QTimer::singleShot(30000, qApp, &QApplication::quit);
   }
 
@@ -397,5 +413,7 @@ int main(int argc, char* argv[]) {
     window.openProject(parser.value(projectImportOption));
   }
 
-  return app.exec();
+  const int exitCode = app.exec();
+  Log::shutdown();
+  return exitCode;
 }

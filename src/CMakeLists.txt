@@ -190,6 +190,7 @@ qt_add_shaders(ModelViewer "shaders"
 
 target_link_libraries(ModelViewer PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Concurrent Qt6::ShaderTools Qt6::GuiPrivate
+    Qt6::CorePrivate
     Qt6::Qml
     Qt6::Network
     assimp::assimp

@@ -17,7 +17,10 @@
 
 #include <QtTest>
 
+#include <QFile>
+#include <QFileInfo>
 #include <QRandomGenerator>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <assimp/Importer.hpp>
@@ -27,8 +30,10 @@
 #include <limits>
 
 #include "../src/core/CpuMesh.h"
+#include "../src/core/Log.h"
 #include "../src/core/TriangleBvh.h"
 #include "../src/loader/ModelExporter.h"
+#include "../src/loader/ModelLoader.h"
 #include "../src/math/BoundingBox.h"
 #include "../src/math/Camera.h"
 
@@ -128,12 +133,45 @@ class CoreTests : public QObject {
   Q_OBJECT
 
  private slots:
+  void loggingWritesFile();
+  void modelLoaderReportsCorruptFile();
   void boundingBoxBasics();
   void cameraProjectionRoundTrip();
   void cameraFitOrthographicContainsBox();
   void triangleBvhMatchesBruteForce();
   void exportObjAndStlAreParseable();
 };
+
+void CoreTests::loggingWritesFile() {
+  QStandardPaths::setTestModeEnabled(true);
+  Log::install();
+
+  qWarning().noquote() << "unit-test-log-marker";
+
+  QVERIFY(!Log::logFilePath().isEmpty());
+  QVERIFY(QFileInfo::exists(Log::logFilePath()));
+  const QStringList lines = Log::recentLines(50);
+  QCOMPARE(lines.filter("unit-test-log-marker").size(), 1);
+
+  Log::shutdown();
+}
+
+void CoreTests::modelLoaderReportsCorruptFile() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString path = dir.filePath("broken.gltf");
+  QFile file(path);
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+  QVERIFY(file.write("{ \"asset\": { \"version\": \"2.0\" }, \"buffers\": [") > 0);
+  file.close();
+
+  ModelLoader loader;
+  const ModelAsset asset = loader.loadCPU(path);
+  QVERIFY(asset.meshes.isEmpty());
+  QVERIFY2(!asset.errorMessage.isEmpty(), "loader returned no error message");
+  QVERIFY(asset.errorMessage.contains("Failed to read model"));
+  QVERIFY(asset.errorMessage.contains("Reason:"));
+}
 
 void CoreTests::boundingBoxBasics() {
   BoundingBox box;

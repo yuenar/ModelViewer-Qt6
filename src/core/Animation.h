@@ -63,6 +63,8 @@ struct AnimationClip {
 struct ModelAsset {
   QVector<CpuMesh> meshes;
   QVector<AnimationClip> animations;
+  /// @brief 加载失败原因（供界面提示与日志使用；成功时为空）
+  QString errorMessage;
 };
 
 #endif  // MODELVIEWER_SRC_CORE_ANIMATION_H_

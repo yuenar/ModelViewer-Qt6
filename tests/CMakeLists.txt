@@ -7,7 +7,9 @@ add_executable(ModelViewerTests
     ../src/math/Camera.cpp
     ../src/math/TrackBall.cpp
     ../src/core/TriangleBvh.cpp
+    ../src/core/Log.cpp
     ../src/loader/ModelExporter.cpp
+    ../src/loader/ModelLoader.cpp
 )
 
 target_include_directories(ModelViewerTests PRIVATE

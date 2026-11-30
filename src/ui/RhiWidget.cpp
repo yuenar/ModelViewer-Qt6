@@ -239,6 +239,7 @@ void RhiWidget::initialize(QRhiCommandBuffer* cb) {
             m_renderer->setShaderOverride(it.key(), it.value());
         }
         m_renderer->initialize(cb);
+        qInfo().noquote() << "Renderer initialized\n" + graphicsInfo();
         m_renderer->setBackgroundColors(m_bgTopColor, m_bgBotColor);
         m_renderer->setNormalLength(qMax(m_sceneBbox.radius() * 0.15f, 0.05f));
         m_renderer->setClipPlane(m_clipPlane);

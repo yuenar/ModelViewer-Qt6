@@ -218,7 +218,15 @@ QImage loadMaterialTexture(const aiScene* scene, unsigned int materialIndex,
   QString path = QString::fromUtf8(texturePath.C_Str());
   path.replace('\\', '/');
   const QString resolved = QFileInfo(modelPath).dir().filePath(path);
-  return QImage(resolved);
+  const QImage image(resolved);
+  if (image.isNull()) {
+    qWarning().noquote()
+        << QString("Texture missing or unreadable: %1 (material %2, model %3)")
+               .arg(resolved)
+               .arg(materialIndex)
+               .arg(modelPath);
+  }
+  return image;
 }
 
 /// @brief 读取金属度-粗糙度贴图
@@ -506,9 +514,15 @@ ModelAsset ModelLoader::loadCPU(const QString& filePath) {
     return loadWithAssimp(filePath);
   }
   
-  // 不支持的文件格式，输出警告信息
-  qWarning() << "Unsupported file format:" << ext;
-  return {};
+  // 不支持的文件格式，输出明确原因与建议
+  ModelAsset asset;
+  asset.errorMessage =
+      QString("Unsupported file format: .%1\n"
+              "Supported formats include OBJ, STL, FBX, glTF/GLB, DAE, PLY, "
+              "3DS, OFF and more. Convert the file or open a supported one.")
+          .arg(ext);
+  qWarning().noquote() << asset.errorMessage;
+  return asset;
 }
 
 ModelAsset ModelLoader::loadWithAssimp(const QString& path) {
@@ -529,7 +543,14 @@ ModelAsset ModelLoader::loadWithAssimp(const QString& path) {
   
   // 检查导入是否成功
   if (!scene || scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE || !scene->mRootNode) {
-    qWarning() << "Assimp error:" << importer.GetErrorString();
+    const QString reason = QString::fromUtf8(importer.GetErrorString()).trimmed();
+    asset.errorMessage =
+        QString("Failed to read model:\n%1\n\nReason: %2\n"
+                "Check that the file is not corrupted, that referenced "
+                "textures exist next to it, and that the format is supported.")
+            .arg(path, reason.isEmpty() ? QStringLiteral("unknown importer error")
+                                        : reason);
+    qCritical().noquote() << asset.errorMessage;
     return asset;
   }
   

@@ -178,10 +178,14 @@ int main(int argc, char* argv[]) {
     QFile::remove(renderPath);
     QFile::remove(diffPath);
 
+    // 每次使用全新配置目录，避免上一次的窗口几何影响截图尺寸
+    const QString settingsDir = workDir.filePath("settings_" + name);
+    QDir(settingsDir).removeRecursively();
+
     QStringList args = smokeCase.sceneArgs;
     args << "--screenshot" << renderPath << "--delay" << "1200"
          << "--window-size" << "800x500" << "--hide-panels"
-         << "--settings-dir" << workDir.filePath("settings_" + name);
+         << "--settings-dir" << settingsDir;
 
     QProcess process;
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
