@@ -31,6 +31,7 @@
 #include "../renderer/RhiMesh.h"
 
 class RhiRenderer;
+class QPainter;
 class QWidget;
 
 /// @brief 交互工具
@@ -140,6 +141,19 @@ class RhiWidget : public QRhiWidget {
 
   void setToolMode(ToolMode mode);
   ToolMode toolMode() const { return m_toolMode; }
+
+  // ── 变换 gizmo ───────────────────────────────────────────
+  enum class GizmoMode { Translate = 0, Rotate = 1, Scale = 2 };
+  void setGizmoMode(GizmoMode mode);
+  GizmoMode gizmoMode() const { return m_gizmoMode; }
+  /// @brief gizmo 作用节点（-1 表示跟随网格选择）
+  void setGizmoNode(int node);
+  int gizmoNode() const { return m_gizmoNode; }
+  void setGizmoLocalSpace(bool local);
+  bool isGizmoLocalSpace() const { return m_gizmoLocalSpace; }
+  bool isGizmoDragging() const { return m_gizmoDragging; }
+  /// @brief 供叠加层绘制 gizmo（内部使用）
+  void paintGizmo(QPainter& painter) const;
 
   // ── 对象列表接口 ─────────────────────────────────────────
   int meshCount() const { return m_meshes.size(); }
@@ -256,6 +270,8 @@ class RhiWidget : public QRhiWidget {
   void projectionChanged(bool orthographic);
   void meshesChanged();
   void selectionChanged();
+  void gizmoDragStarted();
+  void gizmoDragFinished();
   void viewHistoryChanged();
 
  protected:
@@ -279,14 +295,29 @@ class RhiWidget : public QRhiWidget {
   void setSelectionInternal(const QVector<int>& indices);
   void updateRubberBand();
   /// @brief 按节点路径重建层级树（加载与编辑后调用）
-  void rebuildSceneHierarchy();
-  /// @brief 根到指定节点的局部变换乘积
+  void rebuildSceneHierarchy();  /// @brief 根到指定节点的局部变换乘积
   QMatrix4x4 accumulateNodeTransform(int node) const;
   bool isNodeAncestor(int ancestor, int node) const;
   /// @brief 用“祖先节点变换 × 网格局部变换”刷新单个网格
   void applyMeshEffectiveTransform(int index);
   void refreshSubtreeTransforms(int node);
   void rebuildSceneBounds();
+
+  // ── gizmo 内部 ───────────────────────────────────────────
+  int gizmoTargetNode() const;
+  int gizmoTargetMesh() const;
+  bool gizmoActive() const;
+  QVector3D gizmoPivot() const;
+  QVector3D gizmoAxisDirection(int axis, bool local) const;
+  float gizmoWorldLength() const;
+  QMatrix4x4 gizmoParentTransform() const;
+  QMatrix4x4 gizmoTargetTransform() const;
+  void setGizmoTargetTransform(const QMatrix4x4& transform);
+  QPoint projectToScreen(const QVector3D& world, bool* ok = nullptr) const;
+  int gizmoHitTest(const QPoint& pos) const;
+  void beginGizmoDrag(int axis, const QPoint& pos, bool localSpace);
+  void updateGizmoDrag(const QPoint& pos, Qt::KeyboardModifiers modifiers);
+  void endGizmoDrag();
   QVector3D unproject(const QPoint& pos, float ndcZ) const;
   void updateCursorForTool();
   void updateFps();
@@ -329,6 +360,25 @@ class RhiWidget : public QRhiWidget {
   int m_selectionAnchor = -1;   ///< Shift 区间选择的锚点
   bool m_boxSelecting = false;  ///< 选择工具下正在拖拽框选
   QWidget* m_rubberBand = nullptr;
+
+  // ── gizmo 状态 ───────────────────────────────────────────
+  GizmoMode m_gizmoMode = GizmoMode::Translate;
+  int m_gizmoNode = -1;
+  bool m_gizmoLocalSpace = false;
+  QWidget* m_gizmoOverlay = nullptr;
+  int m_gizmoHoverAxis = -1;
+  bool m_gizmoDragging = false;
+  int m_gizmoDragAxis = 0;
+  bool m_gizmoDragLocal = false;
+  QPoint m_gizmoStartPos;
+  QVector3D m_gizmoPivotStart;
+  QVector3D m_gizmoAxisStart;
+  QMatrix4x4 m_gizmoStartTransform;
+  QMatrix4x4 m_gizmoParentStart;
+  float m_gizmoPixelsPerUnit = 1.0f;
+  float m_gizmoStartAngle = 0.0f;
+  float m_gizmoValue = 0.0f;
+  QString m_gizmoHint;
   int m_renderMode = 0;
   int m_displayStyle = 0;
   bool m_multiView = false;

@@ -276,6 +276,55 @@ int MainWindow::createDocument(const QString& label) {
             updateTransformUi();
         }
     });
+    connect(view, &RhiWidget::gizmoDragStarted, this, [this, view]() {
+        if (view != m_rhiWidget) {
+            return;
+        }
+        m_gizmoTargetNode = view->gizmoNode();
+        if (m_gizmoTargetNode >= 0) {
+            m_gizmoOldParams =
+                decomposeParams(view->sceneNodeTransform(m_gizmoTargetNode));
+        } else {
+            const int mesh = view->selectedMesh();
+            m_gizmoOldParams =
+                (mesh >= 0) ? decomposeParams(view->meshTransform(mesh))
+                            : MeshParams();
+        }
+    });
+    connect(view, &RhiWidget::gizmoDragFinished, this, [this, view]() {
+        if (view != m_rhiWidget) {
+            return;
+        }
+        if (m_gizmoTargetNode >= 0) {
+            const MeshParams newParams =
+                decomposeParams(view->sceneNodeTransform(m_gizmoTargetNode));
+            if (newParams != m_gizmoOldParams) {
+                m_nodeCommittedParams[m_gizmoTargetNode] = newParams;
+                m_undoStack->push(new NodeTransformCommand(
+                    this, m_gizmoTargetNode, m_gizmoOldParams, newParams));
+            }
+        } else {
+            const int mesh = view->selectedMesh();
+            if (mesh >= 0 && mesh < view->meshCount()) {
+                const MeshParams newParams =
+                    decomposeParams(view->meshTransform(mesh));
+                if (newParams != m_gizmoOldParams) {
+                    if (m_meshParams.size() != view->meshCount()) {
+                        m_meshParams.resize(view->meshCount());
+                    }
+                    if (m_committedParams.size() != view->meshCount()) {
+                        m_committedParams.resize(view->meshCount());
+                    }
+                    m_meshParams[mesh] = newParams;
+                    m_committedParams[mesh] = newParams;
+                    m_undoStack->push(new TransformCommand(
+                        this, mesh, m_gizmoOldParams, newParams));
+                }
+            }
+        }
+        m_gizmoTargetNode = -1;
+        updateTransformUi();
+    });
     connect(view, &RhiWidget::projectionChanged, this,
             [this, view](bool orthographic) {
                 if (view == m_rhiWidget) {
@@ -857,6 +906,39 @@ void MainWindow::setupMenus() {
     QAction* normalAction = toolsMenu->addAction("&Normal Length...");
     connect(normalAction, &QAction::triggered, this, &MainWindow::onNormalLengthSettings);
 
+    // ── 变换 gizmo ──────────────────────────────────────────
+    QMenu* gizmoMenu = toolsMenu->addMenu("&Gizmo");
+    QAction* moveGizmoAction = gizmoMenu->addAction("&Move");
+    moveGizmoAction->setShortcut(QKeySequence("W"));
+    connect(moveGizmoAction, &QAction::triggered, this, [this]() {
+        if (m_rhiWidget) {
+            m_rhiWidget->setGizmoMode(RhiWidget::GizmoMode::Translate);
+        }
+    });
+    QAction* rotateGizmoAction = gizmoMenu->addAction("&Rotate");
+    rotateGizmoAction->setShortcut(QKeySequence("E"));
+    connect(rotateGizmoAction, &QAction::triggered, this, [this]() {
+        if (m_rhiWidget) {
+            m_rhiWidget->setGizmoMode(RhiWidget::GizmoMode::Rotate);
+        }
+    });
+    QAction* scaleGizmoAction = gizmoMenu->addAction("&Scale");
+    scaleGizmoAction->setShortcut(QKeySequence("R"));
+    connect(scaleGizmoAction, &QAction::triggered, this, [this]() {
+        if (m_rhiWidget) {
+            m_rhiWidget->setGizmoMode(RhiWidget::GizmoMode::Scale);
+        }
+    });
+    gizmoMenu->addSeparator();
+    QAction* localAxesAction = gizmoMenu->addAction("&Local Axes");
+    localAxesAction->setCheckable(true);
+    localAxesAction->setShortcut(QKeySequence("L"));
+    connect(localAxesAction, &QAction::toggled, this, [this](bool local) {
+        if (m_rhiWidget) {
+            m_rhiWidget->setGizmoLocalSpace(local);
+        }
+    });
+
     // ── 动画 ────────────────────────────────────────────────
     QMenu* animationMenu = toolsMenu->addMenu("&Animation");
     QAction* playAction = animationMenu->addAction("&Play / Pause");
@@ -1337,6 +1419,7 @@ void MainWindow::updateTransformUi() {
         return;
     }
 
+    m_rhiWidget->setGizmoNode(m_selectedNode);
     m_updatingObjectUi = true;
     if (m_selectedNode >= 0) {
         if (!m_nodeCommittedParams.contains(m_selectedNode)) {

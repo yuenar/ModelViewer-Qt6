@@ -9,6 +9,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QPen>
+#include <QPolygonF>
 #include <QPixmap>
 #include <QResizeEvent>
 #include <QTimer>
@@ -123,6 +124,30 @@ class RubberBandOverlay : public QWidget {
   }
 };
 
+/// @brief 变换 gizmo 的 2D 叠加层（鼠标事件穿透到视口）
+class GizmoOverlay : public QWidget {
+ public:
+  explicit GizmoOverlay(RhiWidget* owner) : QWidget(owner), m_owner(owner) {
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setAttribute(Qt::WA_NoSystemBackground);
+    setAttribute(Qt::WA_TranslucentBackground);
+    hide();
+  }
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    if (!m_owner) {
+      return;
+    }
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    m_owner->paintGizmo(painter);
+  }
+
+ private:
+  RhiWidget* m_owner = nullptr;
+};
+
 }  // namespace
 
 RhiWidget::RhiWidget(QWidget* parent)
@@ -135,6 +160,9 @@ RhiWidget::RhiWidget(QWidget* parent)
     m_hud->raise();
 
     m_rubberBand = new RubberBandOverlay(this);
+    m_gizmoOverlay = new GizmoOverlay(this);
+    m_gizmoOverlay->hide();
+    m_hud->raise();
 
     m_animTimer = new QTimer(this);
     m_animTimer->setInterval(16);
@@ -245,6 +273,16 @@ void RhiWidget::render(QRhiCommandBuffer* cb) {
 
     m_renderer->render(cb, m_meshes, m_camera, m_lights, m_material);
 
+    if (m_gizmoOverlay) {
+        const bool show = gizmoActive();
+        if (m_gizmoOverlay->isVisible() != show) {
+            m_gizmoOverlay->setVisible(show);
+        }
+        if (show) {
+            m_gizmoOverlay->update();
+        }
+    }
+
     ++m_frameCounter;
     if (m_fpsTimer.elapsed() >= 1000) {
         m_fps = float(m_frameCounter) * 1000.0f / float(m_fpsTimer.elapsed());
@@ -257,6 +295,13 @@ void RhiWidget::resizeEvent(QResizeEvent* event) {
     QRhiWidget::resizeEvent(event);
     if (m_hud) {
         m_hud->setGeometry(10, 10, qMin(400, width() - 20), 100);
+        m_hud->raise();
+    }
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->setGeometry(rect());
+    }
+    if (m_rubberBand) {
+        m_rubberBand->raise();
         m_hud->raise();
     }
 }
@@ -297,6 +342,9 @@ void RhiWidget::setCPUMeshes(const QVector<CpuMesh>& meshes, const QString& labe
     m_sceneBbox = BoundingBox();
     m_selectedMeshes.clear();
     m_selectionAnchor = -1;
+    m_gizmoNode = -1;
+    m_gizmoHoverAxis = -1;
+    m_gizmoDragging = false;
     m_sourceLabel = label;
 
     int index = 0;
@@ -770,6 +818,518 @@ void RhiWidget::rebuildSceneBounds() {
         if (mesh) {
             m_sceneBbox.expand(mesh->cpuMesh().bbox);
         }
+    }
+}
+
+void RhiWidget::setGizmoMode(GizmoMode mode) {
+    m_gizmoMode = mode;
+    m_gizmoHoverAxis = -1;
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::setGizmoNode(int node) {
+    m_gizmoNode = (node >= 0 && node < m_sceneNodes.size()) ? node : -1;
+}
+
+void RhiWidget::setGizmoLocalSpace(bool local) {
+    m_gizmoLocalSpace = local;
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+int RhiWidget::gizmoTargetNode() const {
+    if (m_gizmoNode >= 0 && m_gizmoNode < m_sceneNodes.size()) {
+        return m_gizmoNode;
+    }
+    return -1;
+}
+
+int RhiWidget::gizmoTargetMesh() const {
+    if (gizmoTargetNode() >= 0) {
+        return -1;
+    }
+    if (m_selectedMeshes.size() != 1) {
+        return -1;
+    }
+    const int index = m_selectedMeshes.first();
+    if (index < 0 || index >= m_meshes.size() || !m_meshes[index] ||
+        !m_meshes[index]->isVisible()) {
+        return -1;
+    }
+    return index;
+}
+
+bool RhiWidget::gizmoActive() const {
+    if (m_toolMode != ToolMode::Select || !m_renderer) {
+        return false;
+    }
+    const int node = gizmoTargetNode();
+    if (node >= 0) {
+        for (int index : sceneNodeMeshes(node)) {
+            if (index >= 0 && index < m_meshes.size() && m_meshes[index] &&
+                m_meshes[index]->isVisible() &&
+                !m_meshes[index]->cpuMesh().bbox.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return gizmoTargetMesh() >= 0;
+}
+
+QVector3D RhiWidget::gizmoPivot() const {
+    BoundingBox box;
+    const int node = gizmoTargetNode();
+    if (node >= 0) {
+        for (int index : sceneNodeMeshes(node)) {
+            if (index >= 0 && index < m_meshes.size() && m_meshes[index] &&
+                m_meshes[index]->isVisible()) {
+                box.expand(m_meshes[index]->cpuMesh().bbox);
+            }
+        }
+    } else {
+        const int mesh = gizmoTargetMesh();
+        if (mesh >= 0) {
+            box.expand(m_meshes[mesh]->cpuMesh().bbox);
+        }
+    }
+    return box.isEmpty() ? QVector3D() : box.center();
+}
+
+QVector3D RhiWidget::gizmoAxisDirection(int axis, bool local) const {
+    QVector3D direction = axis == 0   ? QVector3D(1, 0, 0)
+                          : axis == 1 ? QVector3D(0, 1, 0)
+                                      : QVector3D(0, 0, 1);
+    if (local) {
+        const QVector3D mapped = gizmoParentTransform().mapVector(direction);
+        if (mapped.lengthSquared() > 1e-8f) {
+            direction = mapped.normalized();
+        }
+    }
+    return direction;
+}
+
+float RhiWidget::gizmoWorldLength() const {
+    const QVector3D pivot = gizmoPivot();
+    bool ok = false;
+    const QPoint base = projectToScreen(pivot, &ok);
+    if (!ok) {
+        return 1.0f;
+    }
+
+    float maxPixels = 0.0f;
+    for (int axis = 0; axis < 3; ++axis) {
+        bool endOk = false;
+        const QPoint end = projectToScreen(
+            pivot + gizmoAxisDirection(axis, m_gizmoLocalSpace), &endOk);
+        if (endOk) {
+            maxPixels = qMax(
+                maxPixels,
+                float(std::hypot(double(end.x() - base.x()),
+                                 double(end.y() - base.y()))));
+        }
+    }
+    if (maxPixels < 1e-3f) {
+        return 1.0f;
+    }
+    return 100.0f / maxPixels;
+}
+
+QMatrix4x4 RhiWidget::gizmoParentTransform() const {
+    const int node = gizmoTargetNode();
+    if (node >= 0) {
+        return accumulateNodeTransform(sceneNodeParent(node));
+    }
+    const int mesh = gizmoTargetMesh();
+    if (mesh >= 0) {
+        return accumulateNodeTransform(meshLeafNode(mesh));
+    }
+    return QMatrix4x4();
+}
+
+QMatrix4x4 RhiWidget::gizmoTargetTransform() const {
+    const int node = gizmoTargetNode();
+    if (node >= 0) {
+        return sceneNodeTransform(node);
+    }
+    const int mesh = gizmoTargetMesh();
+    return mesh >= 0 ? meshTransform(mesh) : QMatrix4x4();
+}
+
+void RhiWidget::setGizmoTargetTransform(const QMatrix4x4& transform) {
+    const int node = gizmoTargetNode();
+    if (node >= 0) {
+        setSceneNodeTransform(node, transform);
+        return;
+    }
+    const int mesh = gizmoTargetMesh();
+    if (mesh < 0) {
+        return;
+    }
+    if (m_meshLocalTransforms.size() != m_meshes.size()) {
+        m_meshLocalTransforms.resize(m_meshes.size(), QMatrix4x4());
+    }
+    m_meshLocalTransforms[mesh] = transform;
+    applyMeshEffectiveTransform(mesh);
+    rebuildSceneBounds();
+    update();
+}
+
+QPoint RhiWidget::projectToScreen(const QVector3D& world, bool* ok) const {
+    const QMatrix4x4 mvp = m_camera.projectionMatrix() * m_camera.viewMatrix();
+    const QVector4D clip = mvp * QVector4D(world, 1.0f);
+    if (clip.w() <= 1e-5f) {
+        if (ok) {
+            *ok = false;
+        }
+        return QPoint();
+    }
+    const float ndcX = clip.x() / clip.w();
+    const float ndcY = clip.y() / clip.w();
+    if (ok) {
+        *ok = true;
+    }
+    return QPoint(int((ndcX * 0.5f + 0.5f) * width()),
+                  int((1.0f - (ndcY * 0.5f + 0.5f)) * height()));
+}
+
+int RhiWidget::gizmoHitTest(const QPoint& pos) const {
+    if (!gizmoActive()) {
+        return -1;
+    }
+    const QVector3D pivot = gizmoPivot();
+    bool ok = false;
+    const QPoint pivotScreen = projectToScreen(pivot, &ok);
+    if (!ok) {
+        return -1;
+    }
+    const float worldLen = gizmoWorldLength();
+    const QPointF mouse(pos);
+
+    auto distanceToSegment = [](const QPointF& p, const QPointF& a,
+                                const QPointF& b) {
+        const QPointF ab = b - a;
+        const double lengthSq = ab.x() * ab.x() + ab.y() * ab.y();
+        if (lengthSq < 1e-9) {
+            return std::hypot(p.x() - a.x(), p.y() - a.y());
+        }
+        double t = ((p.x() - a.x()) * ab.x() + (p.y() - a.y()) * ab.y()) /
+                   lengthSq;
+        t = qBound(0.0, t, 1.0);
+        const QPointF closest = a + ab * t;
+        return std::hypot(p.x() - closest.x(), p.y() - closest.y());
+    };
+
+    int bestAxis = -1;
+    double bestDistance = 1e9;
+    for (int axis = 0; axis < 3; ++axis) {
+        const QVector3D direction =
+            gizmoAxisDirection(axis, m_gizmoLocalSpace);
+        if (m_gizmoMode == GizmoMode::Rotate) {
+            // 圆环按屏幕折线近似
+            const QVector3D up = qAbs(direction.y()) < 0.9f
+                                     ? QVector3D(0, 1, 0)
+                                     : QVector3D(1, 0, 0);
+            const QVector3D u = QVector3D::crossProduct(direction, up).normalized();
+            const QVector3D v = QVector3D::crossProduct(direction, u).normalized();
+            const float radius = worldLen * 0.8f;
+            const int segments = 48;
+            QPointF previous;
+            bool hasPrevious = false;
+            for (int s = 0; s <= segments; ++s) {
+                const float angle = 2.0f * 3.14159265358979323846f * s / segments;
+                const QVector3D point =
+                    pivot + (u * std::cos(angle) + v * std::sin(angle)) * radius;
+                bool pointOk = false;
+                const QPoint screen = projectToScreen(point, &pointOk);
+                if (!pointOk) {
+                    hasPrevious = false;
+                    continue;
+                }
+                const QPointF current(screen);
+                if (hasPrevious) {
+                    const double distance =
+                        distanceToSegment(mouse, previous, current);
+                    if (distance < 8.0 && distance < bestDistance) {
+                        bestDistance = distance;
+                        bestAxis = axis;
+                    }
+                }
+                previous = current;
+                hasPrevious = true;
+            }
+            continue;
+        }
+
+        const float distanceScale =
+            (m_gizmoMode == GizmoMode::Scale) ? 0.72f : 1.0f;
+        bool endOk = false;
+        const QPoint end = projectToScreen(
+            pivot + direction * (worldLen * distanceScale), &endOk);
+        if (!endOk) {
+            continue;
+        }
+        if (m_gizmoMode == GizmoMode::Scale) {
+            const double distance =
+                std::hypot(mouse.x() - end.x(), mouse.y() - end.y());
+            if (distance < 10.0 && distance < bestDistance) {
+                bestDistance = distance;
+                bestAxis = axis;
+            }
+        } else {
+            const double distance = distanceToSegment(
+                mouse, QPointF(pivotScreen), QPointF(end));
+            if (distance < 9.0 && distance < bestDistance) {
+                bestDistance = distance;
+                bestAxis = axis;
+            }
+        }
+    }
+    return bestAxis;
+}
+
+void RhiWidget::beginGizmoDrag(int axis, const QPoint& pos, bool localSpace) {
+    m_gizmoDragging = true;
+    m_gizmoDragAxis = axis;
+    m_gizmoDragLocal = m_gizmoLocalSpace || localSpace;
+    m_gizmoStartPos = pos;
+    m_gizmoPivotStart = gizmoPivot();
+    m_gizmoAxisStart = gizmoAxisDirection(axis, m_gizmoDragLocal);
+    m_gizmoStartTransform = gizmoTargetTransform();
+    m_gizmoParentStart = gizmoParentTransform();
+    m_gizmoValue = 0.0f;
+    m_gizmoHint.clear();
+
+    bool baseOk = false;
+    const QPoint base = projectToScreen(m_gizmoPivotStart, &baseOk);
+    bool endOk = false;
+    const QPoint end = projectToScreen(
+        m_gizmoPivotStart + m_gizmoAxisStart, &endOk);
+    m_gizmoPixelsPerUnit =
+        (baseOk && endOk)
+            ? qMax(1.0f, float(std::hypot(double(end.x() - base.x()),
+                                          double(end.y() - base.y()))))
+            : 80.0f;
+    if (m_gizmoMode == GizmoMode::Rotate && baseOk) {
+        m_gizmoStartAngle = float(std::atan2(double(pos.y() - base.y()),
+                                             double(pos.x() - base.x())));
+    }
+    emit gizmoDragStarted();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+}
+
+void RhiWidget::updateGizmoDrag(const QPoint& pos,
+                                Qt::KeyboardModifiers modifiers) {
+    if (!m_gizmoDragging) {
+        return;
+    }
+    const bool snap = modifiers.testFlag(Qt::ShiftModifier);
+    const int axis = m_gizmoDragAxis;
+    const QString axisName = QStringLiteral("XYZ").mid(axis, 1);
+    const QMatrix4x4 parent = m_gizmoParentStart;
+    const QMatrix4x4 parentInverse = parent.inverted();
+    const QVector3D axisWorld = m_gizmoAxisStart;
+
+    bool baseOk = false;
+    const QPoint pivotScreen = projectToScreen(m_gizmoPivotStart, &baseOk);
+    bool endOk = false;
+    const QPoint endScreen = projectToScreen(
+        m_gizmoPivotStart + axisWorld, &endOk);
+
+    QPointF axisScreen(1.0, 0.0);
+    if (baseOk && endOk) {
+        const QPointF deltaScreen(endScreen - pivotScreen);
+        const double length = std::hypot(deltaScreen.x(), deltaScreen.y());
+        if (length > 1e-3) {
+            axisScreen = deltaScreen / length;
+        }
+    }
+    const QPointF mouseDelta = QPointF(pos - m_gizmoStartPos);
+    const float pixels =
+        float(mouseDelta.x() * axisScreen.x() + mouseDelta.y() * axisScreen.y());
+
+    QMatrix4x4 local = m_gizmoStartTransform;
+    if (m_gizmoMode == GizmoMode::Translate) {
+        float amount = pixels / m_gizmoPixelsPerUnit;
+        if (snap) {
+            amount = std::round(amount / 0.1f) * 0.1f;
+        }
+        QMatrix4x4 translation;
+        translation.translate(axisWorld * amount);
+        local = parentInverse * translation * parent * m_gizmoStartTransform;
+        m_gizmoValue = amount;
+        m_gizmoHint = QString("%1: %2").arg(axisName).arg(amount, 0, 'f', 3);
+    } else if (m_gizmoMode == GizmoMode::Rotate) {
+        if (!baseOk) {
+            return;
+        }
+        const float angle = float(std::atan2(double(pos.y() - pivotScreen.y()),
+                                             double(pos.x() - pivotScreen.x())));
+        float deltaAngle = angle - m_gizmoStartAngle;
+        const QVector3D view = m_camera.position() - m_gizmoPivotStart;
+        if (QVector3D::dotProduct(axisWorld, view) < 0.0f) {
+            deltaAngle = -deltaAngle;
+        }
+        float degrees = qRadiansToDegrees(deltaAngle);
+        if (snap) {
+            degrees = std::round(degrees / 15.0f) * 15.0f;
+        }
+        QMatrix4x4 rotation;
+        rotation.translate(m_gizmoPivotStart);
+        rotation.rotate(degrees, axisWorld);
+        rotation.translate(-m_gizmoPivotStart);
+        local = parentInverse * rotation * parent * m_gizmoStartTransform;
+        m_gizmoValue = degrees;
+        m_gizmoHint = QString("%1: %2°").arg(axisName).arg(degrees, 0, 'f', 1);
+    } else {
+        float factor = qMax(0.01f, 1.0f + pixels / 120.0f);
+        if (snap) {
+            factor = qMax(0.1f, std::round(factor * 10.0f) / 10.0f);
+        }
+        const QVector3D axisParent =
+            parentInverse.mapVector(axisWorld).normalized();
+        const QVector3D pivotParent = parentInverse.map(m_gizmoPivotStart);
+        QMatrix4x4 scaleMatrix;
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                const float identity = (r == c) ? 1.0f : 0.0f;
+                scaleMatrix(r, c) =
+                    identity + (factor - 1.0f) * axisParent[r] * axisParent[c];
+            }
+        }
+        QMatrix4x4 scaling;
+        scaling.translate(pivotParent);
+        scaling = scaling * scaleMatrix;
+        scaling.translate(-pivotParent);
+        local = scaling * m_gizmoStartTransform;
+        m_gizmoValue = factor;
+        m_gizmoHint =
+            QString("Scale %1: %2").arg(axisName).arg(factor, 0, 'f', 2);
+    }
+
+    setGizmoTargetTransform(local);
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::endGizmoDrag() {
+    if (!m_gizmoDragging) {
+        return;
+    }
+    m_gizmoDragging = false;
+    m_gizmoHint.clear();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    emit gizmoDragFinished();
+    update();
+}
+
+void RhiWidget::paintGizmo(QPainter& painter) const {
+    if (!gizmoActive()) {
+        return;
+    }
+    const QVector3D pivot = gizmoPivot();
+    bool baseOk = false;
+    const QPoint pivotScreen = projectToScreen(pivot, &baseOk);
+    if (!baseOk) {
+        return;
+    }
+    const float worldLen = gizmoWorldLength();
+    const bool local = m_gizmoDragging ? m_gizmoDragLocal : m_gizmoLocalSpace;
+
+    for (int axis = 0; axis < 3; ++axis) {
+        const QVector3D direction = gizmoAxisDirection(axis, local);
+        const QColor color = axis == 0   ? QColor(235, 80, 80)
+                             : axis == 1 ? QColor(80, 210, 90)
+                                         : QColor(80, 140, 255);
+        const bool active = m_gizmoDragging
+                                ? (axis == m_gizmoDragAxis)
+                                : (axis == m_gizmoHoverAxis);
+        QPen pen(active ? QColor(255, 255, 255) : color);
+        pen.setWidthF(active ? 3.5 : 2.2);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+
+        if (m_gizmoMode == GizmoMode::Rotate) {
+            const QVector3D up = qAbs(direction.y()) < 0.9f
+                                     ? QVector3D(0, 1, 0)
+                                     : QVector3D(1, 0, 0);
+            const QVector3D u = QVector3D::crossProduct(direction, up).normalized();
+            const QVector3D v = QVector3D::crossProduct(direction, u).normalized();
+            const float radius = worldLen * 0.8f;
+            const int segments = 64;
+            QPolygonF ring;
+            for (int s = 0; s <= segments; ++s) {
+                const float angle =
+                    2.0f * 3.14159265358979323846f * s / segments;
+                const QVector3D point =
+                    pivot + (u * std::cos(angle) + v * std::sin(angle)) * radius;
+                bool pointOk = false;
+                const QPoint screen = projectToScreen(point, &pointOk);
+                if (pointOk) {
+                    ring << QPointF(screen);
+                }
+            }
+            if (ring.size() > 1) {
+                painter.drawPolyline(ring);
+            }
+            continue;
+        }
+
+        const float lengthScale =
+            (m_gizmoMode == GizmoMode::Scale) ? 0.72f : 1.0f;
+        bool endOk = false;
+        const QPoint end = projectToScreen(
+            pivot + direction * (worldLen * lengthScale), &endOk);
+        if (!endOk) {
+            continue;
+        }
+        painter.drawLine(pivotScreen, end);
+
+        if (m_gizmoMode == GizmoMode::Translate) {
+            const QPointF delta(end - pivotScreen);
+            const double length = std::hypot(delta.x(), delta.y());
+            if (length > 1e-3) {
+                const QPointF unit = delta / length;
+                const QPointF normal(-unit.y(), unit.x());
+                QPolygonF head;
+                head << QPointF(end)
+                     << QPointF(end) - unit * 10.0 + normal * 4.5
+                     << QPointF(end) - unit * 10.0 - normal * 4.5;
+                painter.setBrush(active ? QColor(255, 255, 255) : color);
+                painter.drawPolygon(head);
+            }
+        } else {
+            painter.setBrush(active ? QColor(255, 255, 255) : color);
+            painter.drawRect(QRectF(end.x() - 4.5, end.y() - 4.5, 9.0, 9.0));
+        }
+    }
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(240, 240, 240));
+    painter.drawEllipse(pivotScreen, 3, 3);
+
+    if (m_gizmoDragging && !m_gizmoHint.isEmpty()) {
+        QFont font = painter.font();
+        font.setPointSizeF(9.5);
+        font.setBold(true);
+        painter.setFont(font);
+        const QRectF box(pivotScreen.x() + 16, pivotScreen.y() - 34, 120, 22);
+        painter.setPen(QPen(QColor(255, 255, 255, 230)));
+        painter.setBrush(QColor(255, 255, 255, 225));
+        painter.drawRoundedRect(box, 4, 4);
+        painter.setPen(QColor(30, 30, 30));
+        painter.drawText(box, Qt::AlignCenter, m_gizmoHint);
     }
 }
 
@@ -1707,6 +2267,18 @@ void RhiWidget::mousePressEvent(QMouseEvent* e) {
     m_pressPos = e->pos();
     m_dragged = false;
     m_activeButton = e->button();
+    m_boxSelecting = false;
+
+    // gizmo 优先于框选/拾取
+    if (e->button() == Qt::LeftButton && m_toolMode == ToolMode::Select) {
+        const int hit = gizmoHitTest(e->pos());
+        if (hit >= 0) {
+            beginGizmoDrag(hit, e->pos(),
+                           e->modifiers().testFlag(Qt::AltModifier));
+            return;
+        }
+    }
+
     m_boxSelecting =
         (e->button() == Qt::LeftButton && m_toolMode == ToolMode::Select);
     if (m_boxSelecting) {
@@ -1721,6 +2293,22 @@ void RhiWidget::mousePressEvent(QMouseEvent* e) {
 void RhiWidget::mouseMoveEvent(QMouseEvent* e) {
     if ((e->pos() - m_pressPos).manhattanLength() > 3) {
         m_dragged = true;
+    }
+
+    if (m_gizmoDragging) {
+        updateGizmoDrag(e->pos(), e->modifiers());
+        m_lastMousePos = e->pos();
+        return;
+    }
+
+    if (m_toolMode == ToolMode::Select && m_activeButton == Qt::NoButton) {
+        const int hover = gizmoHitTest(e->pos());
+        if (hover != m_gizmoHoverAxis) {
+            m_gizmoHoverAxis = hover;
+            if (m_gizmoOverlay) {
+                m_gizmoOverlay->update();
+            }
+        }
     }
 
     if (m_boxSelecting && m_activeButton == Qt::LeftButton) {
@@ -1756,6 +2344,13 @@ void RhiWidget::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void RhiWidget::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == Qt::LeftButton && m_gizmoDragging) {
+        endGizmoDrag();
+        m_activeButton = Qt::NoButton;
+        m_dragged = false;
+        return;
+    }
+
     if (e->button() == Qt::LeftButton && m_boxSelecting) {
         m_boxSelecting = false;
         if (m_rubberBand) {

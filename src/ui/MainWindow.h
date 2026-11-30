@@ -251,6 +251,8 @@ class MainWindow : public QMainWindow {
   QVector<MeshParams> m_committedParams;
   QHash<int, MeshParams> m_nodeCommittedParams;  ///< 节点变换的撤销基线
   int m_selectedNode = -1;                        ///< 当前树选中的单一节点
+  int m_gizmoTargetNode = -1;                    ///< 本次 gizmo 拖拽的目标节点
+  MeshParams m_gizmoOldParams;                   ///< gizmo 拖拽起始参数
   QString m_paramsSource;
   bool m_updatingObjectUi = false;
 
