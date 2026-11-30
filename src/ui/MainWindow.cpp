@@ -27,6 +27,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
+#include <QFile>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -44,6 +45,9 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QPolygonF>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -66,6 +70,201 @@
 #include <QtMath>
 #include <algorithm>
 #include <functional>
+
+/// @brief 近 120 帧耗时曲线（33ms 以上标记为尖峰）
+class FrameGraph : public QWidget {
+ public:
+  explicit FrameGraph(QWidget* parent = nullptr) : QWidget(parent) {
+    setMinimumHeight(120);
+  }
+
+  void setSamples(const QVector<RhiWidget::FrameSample>& samples) {
+    m_samples = samples;
+    update();
+  }
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.fillRect(rect(), QColor(24, 24, 28));
+
+    const int w = width();
+    const int h = height();
+    painter.setPen(QColor(58, 58, 68));
+    for (int i = 1; i < 4; ++i) {
+      painter.drawLine(0, h * i / 4, w, h * i / 4);
+    }
+
+    if (m_samples.isEmpty()) {
+      painter.setPen(QColor(150, 150, 160));
+      painter.drawText(rect(), Qt::AlignCenter, "No frame samples");
+      return;
+    }
+
+    float maxMs = 33.3f;
+    for (const RhiWidget::FrameSample& sample : m_samples) {
+      maxMs = qMax(maxMs, sample.totalMs);
+    }
+    maxMs *= 1.08f;
+
+    const int spikeY = h - int(float(h) * 33.3f / maxMs);
+    painter.setPen(QColor(220, 90, 80, 170));
+    painter.drawLine(0, spikeY, w, spikeY);
+
+    QPolygonF line;
+    const int count = m_samples.size();
+    for (int i = 0; i < count; ++i) {
+      const qreal x = count > 1 ? qreal(w) * i / (count - 1) : 0.0;
+      const qreal y = qreal(h) - qreal(h) * m_samples[i].totalMs / maxMs;
+      line << QPointF(x, y);
+    }
+    QPen pen(QColor(110, 200, 255));
+    pen.setWidthF(1.5);
+    painter.setPen(pen);
+    painter.drawPolyline(line);
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(255, 120, 100));
+    for (int i = 0; i < count; ++i) {
+      if (m_samples[i].totalMs > 33.3f) {
+        const qreal x = count > 1 ? qreal(w) * i / (count - 1) : 0.0;
+        const qreal y = qreal(h) - qreal(h) * m_samples[i].totalMs / maxMs;
+        painter.drawEllipse(QPointF(x, y), 3, 3);
+      }
+    }
+
+    painter.setPen(QColor(190, 190, 200));
+    painter.drawText(QRect(4, 2, w - 8, 16), Qt::AlignLeft | Qt::AlignTop,
+                     QString("%1 ms").arg(double(maxMs), 0, 'f', 1));
+  }
+
+ private:
+  QVector<RhiWidget::FrameSample> m_samples;
+};
+
+/// @brief 性能诊断面板：帧耗时、事件时间线与报告导出
+class DiagnosticsPanel : public QWidget {
+ public:
+  explicit DiagnosticsPanel(QWidget* parent = nullptr) : QWidget(parent) {
+    auto* layout = new QVBoxLayout(this);
+    m_summary = new QLabel("Diagnostics unavailable", this);
+    m_summary->setWordWrap(true);
+    m_summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(m_summary);
+
+    m_graph = new FrameGraph(this);
+    layout->addWidget(m_graph, 1);
+
+    auto* buttonRow = new QHBoxLayout();
+    auto* exportButton = new QPushButton("Export Report...", this);
+    auto* clearButton = new QPushButton("Clear", this);
+    buttonRow->addWidget(exportButton);
+    buttonRow->addWidget(clearButton);
+    buttonRow->addStretch();
+    layout->addLayout(buttonRow);
+
+    m_events = new QPlainTextEdit(this);
+    m_events->setReadOnly(true);
+    m_events->setMaximumBlockCount(200);
+    m_events->setMinimumHeight(90);
+    layout->addWidget(m_events);
+
+    connect(exportButton, &QPushButton::clicked, this, [this]() {
+      if (!m_source) {
+        return;
+      }
+      const QString suggested =
+          QString("diagnostics_%1.txt")
+              .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
+      const QString path = QFileDialog::getSaveFileName(
+          this, "Export Diagnostics", suggested,
+          "Text (*.txt);;All Files (*)");
+      if (path.isEmpty()) {
+        return;
+      }
+      QFile file(path);
+      if (!file.open(QIODevice::WriteOnly | QIODevice::Text) ||
+          file.write(m_source->diagnosticsReport().toUtf8()) < 0) {
+        QMessageBox::warning(this, "Export Diagnostics",
+                             QString("Failed to write:\n%1").arg(path));
+        return;
+      }
+      QMessageBox::information(this, "Export Diagnostics",
+                               QString("Report saved:\n%1").arg(path));
+    });
+    connect(clearButton, &QPushButton::clicked, this, [this]() {
+      if (m_source) {
+        m_source->clearDiagnostics();
+      }
+      refresh();
+    });
+
+    m_timer = new QTimer(this);
+    m_timer->setInterval(400);
+    connect(m_timer, &QTimer::timeout, this, &DiagnosticsPanel::refresh);
+    m_timer->start();
+  }
+
+  void setSource(RhiWidget* view) {
+    m_source = view;
+    refresh();
+  }
+
+  void refresh() {
+    if (!m_source) {
+      m_summary->setText("No active view");
+      m_graph->setSamples({});
+      m_events->clear();
+      return;
+    }
+
+    const QVector<RhiWidget::FrameSample>& samples = m_source->frameSamples();
+    float sum = 0.0f;
+    float maximum = 0.0f;
+    for (const RhiWidget::FrameSample& sample : samples) {
+      sum += sample.totalMs;
+      maximum = qMax(maximum, sample.totalMs);
+    }
+    const float average = samples.isEmpty() ? 0.0f : sum / samples.size();
+    const QString backend = m_source->graphicsInfo().section('\n', 0, 0);
+
+    m_summary->setText(
+        QString("Frame: %1 ms (update %2 / record %3)\n"
+                "Average: %4 ms   Max: %5 ms   FPS: %6   Samples: %7\n"
+                "%8\n%9")
+            .arg(double(m_source->lastFrameMs()), 0, 'f', 2)
+            .arg(double(m_source->lastUpdateMs()), 0, 'f', 2)
+            .arg(double(m_source->lastRecordMs()), 0, 'f', 2)
+            .arg(double(average), 0, 'f', 2)
+            .arg(double(maximum), 0, 'f', 2)
+            .arg(double(m_source->fps()), 0, 'f', 1)
+            .arg(samples.size())
+            .arg(backend)
+            .arg(m_source->renderStatsText()));
+    m_graph->setSamples(samples);
+
+    const QVector<RhiWidget::DiagnosticEvent>& events =
+        m_source->diagnosticEvents();
+    QStringList lines;
+    for (int i = events.size() - 1; i >= 0 && lines.size() < 20; --i) {
+      const RhiWidget::DiagnosticEvent& event = events[i];
+      lines << QString("[%1 ms] %2  %3 ms  %4")
+                   .arg(event.timeMs)
+                   .arg(event.category)
+                   .arg(double(event.durationMs), 0, 'f', 2)
+                   .arg(event.detail);
+    }
+    m_events->setPlainText(lines.join('\n'));
+  }
+
+ private:
+  RhiWidget* m_source = nullptr;
+  QLabel* m_summary = nullptr;
+  FrameGraph* m_graph = nullptr;
+  QPlainTextEdit* m_events = nullptr;
+  QTimer* m_timer = nullptr;
+};
 
 namespace {
 
@@ -292,6 +491,7 @@ MainWindow::MainWindow(QWidget* parent)
     setupUI();
     setupMenus();
     setupObjectDock();
+    setupDiagnosticsDock();
     restoreEnvironmentSettings();
 
     connect(&m_loadWatcher, &QFutureWatcher<ModelAsset>::finished,
@@ -459,6 +659,9 @@ void MainWindow::activateDocument(int index) {
 
     syncUiToCurrentDocument();
     refreshObjectList();
+    if (m_diagnosticsPanel) {
+        m_diagnosticsPanel->setSource(m_rhiWidget);
+    }
     m_rhiWidget->setFocus();
 }
 
@@ -909,6 +1112,19 @@ void MainWindow::setupMenus() {
     fullScreenAction->setShortcut(QKeySequence("F11"));
     connect(fullScreenAction, &QAction::triggered, this, &MainWindow::onToggleFullScreen);
 
+    QAction* diagnosticsAction = viewMenu->addAction("&Diagnostics Panel");
+    diagnosticsAction->setCheckable(true);
+    diagnosticsAction->setShortcut(QKeySequence("F12"));
+    connect(diagnosticsAction, &QAction::toggled, this, [this](bool on) {
+        if (!m_diagnosticsDock) {
+            return;
+        }
+        m_diagnosticsDock->setVisible(on);
+        if (on && m_diagnosticsPanel) {
+            m_diagnosticsPanel->setSource(m_rhiWidget);
+        }
+    });
+
     // 模式切换快捷键
     auto addToggleShortcut = [this](const QString& key, int mode) {
         auto* shortcut = new QShortcut(QKeySequence(key), this);
@@ -1300,6 +1516,17 @@ void MainWindow::setupMenus() {
                            "ModelViewer Qt6 RHI\n"
                            "Cross-platform 3D model viewer based on Qt RHI.");
     });
+}
+
+void MainWindow::setupDiagnosticsDock() {
+    m_diagnosticsDock = new QDockWidget("Diagnostics", this);
+    m_diagnosticsDock->setObjectName("DiagnosticsDock");
+    m_diagnosticsDock->setAllowedAreas(Qt::BottomDockWidgetArea |
+                                       Qt::TopDockWidgetArea);
+    m_diagnosticsPanel = new DiagnosticsPanel(m_diagnosticsDock);
+    m_diagnosticsDock->setWidget(m_diagnosticsPanel);
+    addDockWidget(Qt::BottomDockWidgetArea, m_diagnosticsDock);
+    m_diagnosticsDock->hide();
 }
 
 void MainWindow::setupObjectDock() {
@@ -3598,6 +3825,7 @@ void MainWindow::openModel(const QString& path) {
 
     m_pendingDoc = target;
     m_pendingPath = path;
+    m_loadClock.start();
     if (m_openAction) {
         m_openAction->setEnabled(false);
     }
@@ -3676,6 +3904,12 @@ void MainWindow::onLoadFinished() {
         m_hasPendingProject = false;
         m_pendingProjectState = QJsonObject();
         m_pendingProjectPath.clear();
+    }
+
+    if (m_loadClock.isValid()) {
+        m_rhiWidget->recordDiagnosticEvent(
+            "Load", QFileInfo(path).fileName(),
+            float(m_loadClock.nsecsElapsed()) / 1.0e6f);
     }
 
     statusBar()->showMessage(
@@ -4185,4 +4419,15 @@ bool MainWindow::saveScreenshotTo(const QString& path) {
     const QString suffix = QFileInfo(path).suffix().toLower();
     const QString format = suffix.isEmpty() ? QString("png") : suffix;
     return m_rhiWidget->saveScreenshotEx(path, format, 95);
+}
+
+bool MainWindow::saveDiagnosticsReport(const QString& path) {
+    if (!m_rhiWidget || path.isEmpty()) {
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return false;
+    }
+    return file.write(m_rhiWidget->diagnosticsReport().toUtf8()) >= 0;
 }

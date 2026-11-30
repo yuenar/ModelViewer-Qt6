@@ -17,6 +17,7 @@
 
 #include <QMainWindow>
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QHash>
 #include <QJsonObject>
@@ -46,6 +47,7 @@ class ScriptConsole;
 class CollabSession;
 class PluginManager;
 class RhiWidget;
+class DiagnosticsPanel;
 
 /// @brief 应用程序主窗口
 class MainWindow : public QMainWindow {
@@ -89,6 +91,8 @@ class MainWindow : public QMainWindow {
   void openModel(const QString& path);
   void setRenderMode(int mode);
   bool saveScreenshotTo(const QString& path);
+  /// @brief 导出当前视口的性能诊断报告
+  bool saveDiagnosticsReport(const QString& path);
   void selectMesh(int index);
   void applyViewPreset(int preset);
   void applyDisplayStyle(int style);
@@ -218,6 +222,7 @@ class MainWindow : public QMainWindow {
   void setupUI();
   void setupMenus();
   void setupObjectDock();
+  void setupDiagnosticsDock();
   void saveEnvironmentSettings();
   void restoreEnvironmentSettings();
   int createDocument(const QString& label = "Untitled");
@@ -281,8 +286,7 @@ class MainWindow : public QMainWindow {
   QAction* m_openAction = nullptr;
   QMenu* m_recentMenu = nullptr;
 
-  QTreeWidget* m_objectTree = nullptr;
-  QLineEdit* m_objectSearch = nullptr;
+  QTreeWidget* m_objectTree = nullptr;  QLineEdit* m_objectSearch = nullptr;
   QLabel* m_objectLabel = nullptr;
   QDoubleSpinBox* m_translateSpin[3] = {nullptr, nullptr, nullptr};
   QDoubleSpinBox* m_rotateSpin[3] = {nullptr, nullptr, nullptr};
@@ -309,6 +313,9 @@ class MainWindow : public QMainWindow {
   QString m_pendingProjectPath;
   bool m_hasPendingProject = false;
   QFutureWatcher<ModelAsset> m_loadWatcher;
+  QElapsedTimer m_loadClock;
+  QDockWidget* m_diagnosticsDock = nullptr;
+  DiagnosticsPanel* m_diagnosticsPanel = nullptr;
 
   QTimer* m_syncTimer = nullptr;
   QString m_syncPath;

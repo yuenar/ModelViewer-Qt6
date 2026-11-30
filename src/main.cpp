@@ -73,6 +73,8 @@ int main(int argc, char* argv[]) {
                                     "Exposure multiplier for tone mapping (default 0.45).",
                                     "value", "0.45");
   QCommandLineOption statsOption("stats", "Print render statistics before screenshot.");
+  QCommandLineOption diagnosticsOption(
+      "diagnostics", "Write a performance diagnostics report and continue.", "file");
   QCommandLineOption animateOption("animate", "Play the first animation clip.");
   QCommandLineOption animTimeOption(
       "anim-time", "Set animation time in seconds (deterministic screenshot).", "sec", "-1");
@@ -115,6 +117,7 @@ int main(int argc, char* argv[]) {
   parser.addOption(tonemapOption);
   parser.addOption(exposureOption);
   parser.addOption(statsOption);
+  parser.addOption(diagnosticsOption);
   parser.addOption(animateOption);
   parser.addOption(animTimeOption);
   parser.addOption(scriptOption);
@@ -289,10 +292,14 @@ int main(int argc, char* argv[]) {
     }
   };
 
-  auto captureAndQuit = [&window, &parser, &screenshotOption, &statsOption]() {
+  auto captureAndQuit = [&window, &parser, &screenshotOption, &statsOption,
+                         &diagnosticsOption]() {
     if (parser.isSet(statsOption)) {
       std::printf("RENDER_STATS: %s\n", window.renderStatsText().toUtf8().constData());
       std::fflush(stdout);
+    }
+    if (parser.isSet(diagnosticsOption)) {
+      window.saveDiagnosticsReport(parser.value(diagnosticsOption));
     }
     window.saveScreenshotTo(parser.value(screenshotOption));
     QTimer::singleShot(150, qApp, &QApplication::quit);

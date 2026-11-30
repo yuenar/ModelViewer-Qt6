@@ -7,6 +7,10 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QImage>
+#include <QDateTime>
+#include <QGuiApplication>
+#include <QSysInfo>
+#include <QStringList>
 #include <QPainter>
 #include <QPen>
 #include <QPolygonF>
@@ -156,6 +160,8 @@ RhiWidget::RhiWidget(QWidget* parent)
     : QRhiWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
     m_fpsTimer.start();
+    m_diagClock.start();
+    m_frameClock.start();
 
     m_hud = new HudOverlay(this);
     m_hud->setGeometry(10, 10, 400, 100);
@@ -268,12 +274,35 @@ void RhiWidget::render(QRhiCommandBuffer* cb) {
         return;
     }
 
+    const float totalMs = m_frameClock.isValid()
+                              ? float(m_frameClock.nsecsElapsed()) / 1.0e6f
+                              : 0.0f;
+    m_frameClock.restart();
+    QElapsedTimer updateClock;
+    updateClock.start();
+
     const QSize pixelSize = renderTarget()->pixelSize();
     if (pixelSize.height() > 0) {
         m_camera.setAspectRatio(float(pixelSize.width()) / float(pixelSize.height()));
     }
 
+    const float updateMs = float(updateClock.nsecsElapsed()) / 1.0e6f;
+    QElapsedTimer recordClock;
+    recordClock.start();
     m_renderer->render(cb, m_meshes, m_camera, m_lights, m_material);
+    const float recordMs = float(recordClock.nsecsElapsed()) / 1.0e6f;
+
+    m_lastFrameMs = totalMs > 0.0f ? totalMs : updateMs + recordMs;
+    m_lastUpdateMs = updateMs;
+    m_lastRecordMs = recordMs;
+    FrameSample sample;
+    sample.totalMs = m_lastFrameMs;
+    sample.updateMs = updateMs;
+    sample.recordMs = recordMs;
+    m_frameSamples.append(sample);
+    while (m_frameSamples.size() > 120) {
+        m_frameSamples.removeFirst();
+    }
 
     if (m_gizmoOverlay) {
         const bool show = gizmoActive() || hasSceneOverlay();
@@ -291,6 +320,100 @@ void RhiWidget::render(QRhiCommandBuffer* cb) {
         m_frameCounter = 0;
         m_fpsTimer.restart();
     }
+}
+
+void RhiWidget::recordDiagnosticEvent(const QString& category,
+                                      const QString& detail,
+                                      float durationMs) {
+    DiagnosticEvent event;
+    event.timeMs = m_diagClock.isValid() ? m_diagClock.elapsed() : 0;
+    event.category = category;
+    event.detail = detail;
+    event.durationMs = durationMs;
+    m_diagnosticEvents.append(event);
+    while (m_diagnosticEvents.size() > 200) {
+        m_diagnosticEvents.removeFirst();
+    }
+}
+
+void RhiWidget::clearDiagnostics() {
+    m_frameSamples.clear();
+    m_diagnosticEvents.clear();
+    m_lastFrameMs = 0.0f;
+    m_lastUpdateMs = 0.0f;
+    m_lastRecordMs = 0.0f;
+}
+
+QString RhiWidget::graphicsInfo() const {
+    QStringList lines;
+    if (rhi()) {
+        lines << QString("Backend: %1")
+                     .arg(QString::fromUtf8(rhi()->backendName()));
+        const QRhiDriverInfo info = rhi()->driverInfo();
+        if (!info.deviceName.isEmpty()) {
+            lines << QString("Device: %1").arg(QString::fromUtf8(info.deviceName));
+        }
+        lines << QString("Vendor/Device ID: 0x%1 / 0x%2")
+                     .arg(info.vendorId, 0, 16)
+                     .arg(info.deviceId, 0, 16);
+    } else {
+        lines << "Backend: not initialized";
+    }
+    lines << QString("Platform: %1").arg(QGuiApplication::platformName());
+    lines << QString("OS: %1").arg(QSysInfo::prettyProductName());
+    lines << QString("Qt: %1").arg(QString::fromLatin1(qVersion()));
+    return lines.join('\n');
+}
+
+QString RhiWidget::diagnosticsReport() const {
+    QStringList lines;
+    lines << "ModelViewer Diagnostics Report";
+    lines << QString("Generated: %1")
+                 .arg(QDateTime::currentDateTime().toString(Qt::ISODate));
+    lines << "";
+    lines << graphicsInfo();
+    lines << "";
+    lines << "Render statistics:";
+    lines << renderStatsText();
+    lines << "";
+
+    float sum = 0.0f;
+    float maximum = 0.0f;
+    int spikes = 0;
+    for (const FrameSample& sample : m_frameSamples) {
+        sum += sample.totalMs;
+        maximum = qMax(maximum, sample.totalMs);
+        if (sample.totalMs > 33.3f) {
+            ++spikes;
+        }
+    }
+    const float average =
+        m_frameSamples.isEmpty() ? 0.0f : sum / m_frameSamples.size();
+    lines << QString("Frames: %1  Average: %2 ms  Max: %3 ms  Spikes(>33ms): %4")
+                 .arg(m_frameSamples.size())
+                 .arg(double(average), 0, 'f', 2)
+                 .arg(double(maximum), 0, 'f', 2)
+                 .arg(spikes);
+    lines << "index,total_ms,update_ms,record_ms";
+    for (int i = 0; i < m_frameSamples.size(); ++i) {
+        const FrameSample& sample = m_frameSamples[i];
+        lines << QString("%1,%2,%3,%4")
+                     .arg(i)
+                     .arg(double(sample.totalMs), 0, 'f', 3)
+                     .arg(double(sample.updateMs), 0, 'f', 3)
+                     .arg(double(sample.recordMs), 0, 'f', 3);
+    }
+    lines << "";
+    lines << QString("Events (last %1)").arg(m_diagnosticEvents.size());
+    lines << "time_ms,category,duration_ms,detail";
+    for (const DiagnosticEvent& event : m_diagnosticEvents) {
+        lines << QString("%1,%2,%3,%4")
+                     .arg(event.timeMs)
+                     .arg(event.category)
+                     .arg(double(event.durationMs), 0, 'f', 3)
+                     .arg(event.detail);
+    }
+    return lines.join('\n');
 }
 
 void RhiWidget::resizeEvent(QResizeEvent* event) {
@@ -2753,6 +2876,8 @@ void RhiWidget::mousePressEvent(QMouseEvent* e) {
 
     // 测量/标注模式优先消费左键点击
     if (e->button() == Qt::LeftButton && m_measureMode > 0) {
+        QElapsedTimer pickClock;
+        pickClock.start();
         QVector3D point;
         if (pickWorldPoint(e->pos(), &point)) {
             if (m_measureMode == 3) {
@@ -2762,6 +2887,8 @@ void RhiWidget::mousePressEvent(QMouseEvent* e) {
                 addMeasurePoint(point);
             }
         }
+        recordDiagnosticEvent("Picking", "Measure point",
+                              float(pickClock.nsecsElapsed()) / 1.0e6f);
         m_activeButton = Qt::NoButton;
         return;
     }
@@ -2856,7 +2983,13 @@ void RhiWidget::mouseReleaseEvent(QMouseEvent* e) {
 
         const QRect band = QRect(m_pressPos, e->pos()).normalized();
         if (m_dragged && band.width() > 3 && band.height() > 3) {
+            QElapsedTimer pickClock;
+            pickClock.start();
             const QVector<int> hits = pickMeshesInRect(band);
+            recordDiagnosticEvent(
+                "Picking",
+                QString("Box select: %1 hit(s)").arg(hits.size()),
+                float(pickClock.nsecsElapsed()) / 1.0e6f);
             if (e->modifiers().testFlag(Qt::ControlModifier) ||
                 e->modifiers().testFlag(Qt::ShiftModifier)) {
                 QVector<int> selection = m_selectedMeshes;
@@ -2871,7 +3004,13 @@ void RhiWidget::mouseReleaseEvent(QMouseEvent* e) {
                 setSelectionInternal(hits);
             }
         } else if (m_renderer) {
-            applyClickSelection(pickMesh(e->pos()), e->modifiers());
+            QElapsedTimer pickClock;
+            pickClock.start();
+            const int picked = pickMesh(e->pos());
+            applyClickSelection(picked, e->modifiers());
+            recordDiagnosticEvent(
+                "Picking", QString("Click pick: %1").arg(picked),
+                float(pickClock.nsecsElapsed()) / 1.0e6f);
         }
         m_activeButton = Qt::NoButton;
         m_dragged = false;
@@ -2880,7 +3019,13 @@ void RhiWidget::mouseReleaseEvent(QMouseEvent* e) {
 
     if (e->button() == Qt::LeftButton && !m_dragged && m_renderer &&
         m_renderMode == static_cast<int>(RenderMode::Selection)) {
-        applyClickSelection(pickMesh(e->pos()), e->modifiers());
+        QElapsedTimer pickClock;
+        pickClock.start();
+        const int picked = pickMesh(e->pos());
+        applyClickSelection(picked, e->modifiers());
+        recordDiagnosticEvent(
+            "Picking", QString("Click pick: %1").arg(picked),
+            float(pickClock.nsecsElapsed()) / 1.0e6f);
     }
     if (m_dragged) {
         recordViewState();

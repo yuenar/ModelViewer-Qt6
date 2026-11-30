@@ -193,6 +193,31 @@ class RhiWidget : public QRhiWidget {
   /// @brief 绘制测量/标注叠加内容（供内部 Overlay 与截图使用）
   void paintSceneOverlay(QPainter& painter) const;
 
+  // ── 性能诊断 ─────────────────────────────────────────────
+  struct FrameSample {
+    float totalMs = 0.0f;   ///< 与上一帧的间隔
+    float updateMs = 0.0f;  ///< 本帧场景/相机更新耗时
+    float recordMs = 0.0f;  ///< 渲染命令记录耗时
+  };
+  struct DiagnosticEvent {
+    qint64 timeMs = 0;  ///< 自控件创建以来的毫秒
+    QString category;
+    QString detail;
+    float durationMs = 0.0f;
+  };
+  void recordDiagnosticEvent(const QString& category, const QString& detail,
+                             float durationMs = 0.0f);
+  void clearDiagnostics();
+  const QVector<FrameSample>& frameSamples() const { return m_frameSamples; }
+  const QVector<DiagnosticEvent>& diagnosticEvents() const {
+    return m_diagnosticEvents;
+  }
+  float lastFrameMs() const { return m_lastFrameMs; }
+  float lastUpdateMs() const { return m_lastUpdateMs; }
+  float lastRecordMs() const { return m_lastRecordMs; }
+  QString graphicsInfo() const;
+  QString diagnosticsReport() const;
+
   // ── 对象列表接口 ─────────────────────────────────────────
   int meshCount() const { return m_meshes.size(); }
   QString meshName(int index) const;
@@ -442,6 +467,15 @@ class RhiWidget : public QRhiWidget {
   QVector<Annotation> m_annotations;
   int m_measureUnit = 2;  ///< 默认米
   bool m_annotationsVisible = true;
+
+  // ── 性能诊断状态 ─────────────────────────────────────────
+  QVector<FrameSample> m_frameSamples;
+  QVector<DiagnosticEvent> m_diagnosticEvents;
+  QElapsedTimer m_frameClock;
+  QElapsedTimer m_diagClock;
+  float m_lastFrameMs = 0.0f;
+  float m_lastUpdateMs = 0.0f;
+  float m_lastRecordMs = 0.0f;
   int m_renderMode = 0;
   int m_displayStyle = 0;
   bool m_multiView = false;
