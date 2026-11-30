@@ -1444,6 +1444,10 @@ QJsonObject MainWindow::captureSceneState() const {
         color.append(material.diffuse.y());
         color.append(material.diffuse.z());
         object.insert("color", color);
+        // 透明度随场景状态一起保存，否则重开/协作后透明效果会丢失
+        object.insert("opacity", double(material.opacity));
+        object.insert("alphaMode", material.alphaMode);
+        object.insert("alphaCutoff", double(material.alphaCutoff));
         object.insert("stamp",
                       double(m_objectStamps.value(object.value("name").toString(),
                                                  0)));
@@ -1578,11 +1582,22 @@ bool MainWindow::applySceneState(const QJsonObject& root, QString* errorMessage)
         }
 
         const QJsonArray color = object.value("color").toArray();
-        if (color.size() == 3) {
+        const bool hasAlpha = object.contains("opacity") ||
+                              object.contains("alphaMode") ||
+                              object.contains("alphaCutoff");
+        if (color.size() == 3 || hasAlpha) {
             Material material = m_rhiWidget->meshMaterial(target);
-            material.diffuse = QVector3D(float(color[0].toDouble()),
-                                         float(color[1].toDouble()),
-                                         float(color[2].toDouble()));
+            if (color.size() == 3) {
+                material.diffuse = QVector3D(float(color[0].toDouble()),
+                                             float(color[1].toDouble()),
+                                             float(color[2].toDouble()));
+            }
+            material.opacity = float(object.value("opacity")
+                                         .toDouble(material.opacity));
+            material.alphaMode = object.value("alphaMode")
+                                     .toInt(material.alphaMode);
+            material.alphaCutoff = float(object.value("alphaCutoff")
+                                             .toDouble(material.alphaCutoff));
             m_rhiWidget->setMeshMaterial(target, material);
         }
 

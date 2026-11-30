@@ -134,6 +134,10 @@ Material MaterialDialog::getMaterial() const {
     mat.roughness = m_roughnessSpin->value();
     mat.opacity = float(m_opacitySpin->value());
     mat.alphaMode = m_alphaModeCombo->currentIndex();
+    // 降低不透明度却仍选“Opaque”时，自动切到混合，否则数值不生效
+    if (mat.alphaMode == 0 && mat.opacity < 0.999f) {
+        mat.alphaMode = 2;
+    }
     mat.alphaCutoff = float(m_alphaCutoffSpin->value());
     return mat;
 }

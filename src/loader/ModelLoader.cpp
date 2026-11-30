@@ -58,22 +58,31 @@ QVector3D materialDiffuse(const aiScene* scene, unsigned int materialIndex) {
 
 /// @brief 读取材质的透明度信息（不透明度 / alpha 模式 / 遮罩阈值）
 ///
-/// 优先级：glTF 的 alphaMode 字段 > 常规 opacity 推断。
+/// 优先级：glTF 的 alphaMode 字段 > 常规 opacity / baseColorFactor.a 推断。
 /// - glTF "MASK"  → 遮罩（alpha test）
 /// - glTF "BLEND" → 混合
+/// - 显式声明的 "OPAQUE" 不再按贴图 alpha 推断，避免带 alpha 通道的颜色贴图被误判
 /// - 其它格式只要 opacity < 1 就按混合处理
+///
+/// @param[out] hasExplicitMode 材质是否显式声明了 alphaMode（glTF 专属字段）
 void materialAlpha(const aiScene* scene, unsigned int materialIndex,
-                   float* opacity, int* alphaMode, float* alphaCutoff) {
+                   float* opacity, int* alphaMode, float* alphaCutoff,
+                   bool* hasExplicitMode) {
   *opacity = 1.0f;
   *alphaMode = 0;
   *alphaCutoff = 0.5f;
+  if (hasExplicitMode) {
+    *hasExplicitMode = false;
+  }
   if (!scene || materialIndex >= scene->mNumMaterials || !scene->mMaterials) {
     return;
   }
   aiMaterial* material = scene->mMaterials[materialIndex];
 
+  bool explicitMode = false;
   aiString gltfAlphaMode;
   if (material->Get(AI_MATKEY_GLTF_ALPHAMODE, gltfAlphaMode) == AI_SUCCESS) {
+    explicitMode = true;   // 即使值为 OPAQUE 也算显式声明
     const QString mode = QString::fromUtf8(gltfAlphaMode.C_Str()).toUpper();
     if (mode == QStringLiteral("MASK")) {
       *alphaMode = 1;
@@ -91,8 +100,22 @@ void materialAlpha(const aiScene* scene, unsigned int materialIndex,
   if (material->Get(AI_MATKEY_OPACITY, dissolve) == AI_SUCCESS) {
     *opacity = qBound(0.0f, dissolve, 1.0f);
   }
-  if (*alphaMode == 0 && *opacity < 0.999f) {
+
+  // glTF 的 baseColorFactor 透明度存放在漫反射颜色的 alpha 分量里；
+  // 只在显式声明了 MASK/BLEND 时取用，避免其它格式把未使用的
+  // aiColor4D.a（可能为 0）误当成全透明。
+  aiColor4D baseColor;
+  if (explicitMode && *alphaMode != 0 &&
+      material->Get(AI_MATKEY_COLOR_DIFFUSE, &baseColor) == AI_SUCCESS &&
+      baseColor.a < 0.999f) {
+    *opacity = qMin(*opacity, qBound(0.0f, baseColor.a, 1.0f));
+  }
+
+  if (!explicitMode && *alphaMode == 0 && *opacity < 0.999f) {
     *alphaMode = 2;
+  }
+  if (hasExplicitMode) {
+    *hasExplicitMode = explicitMode;
   }
 }
 
@@ -102,9 +125,9 @@ void materialAlpha(const aiScene* scene, unsigned int materialIndex,
 /// - 存在大量 alpha == 0 的像素 → 视为镂空（遮罩模式，alpha test）
 /// - alpha 连续变化 → 视为半透明（混合模式）
 /// 只有在材质本身没有给出透明度信息时才推断，避免覆盖 glTF 的显式声明。
-void inferAlphaModeFromTexture(CpuMesh* mesh) {
-  if (!mesh || mesh->alphaMode != 0 || mesh->opacity < 0.999f ||
-      mesh->diffuseTexture.isNull()) {
+void inferAlphaModeFromTexture(CpuMesh* mesh, bool hasExplicitMode) {
+  if (hasExplicitMode || !mesh || mesh->alphaMode != 0 ||
+      mesh->opacity < 0.999f || mesh->diffuseTexture.isNull()) {
     return;
   }
   const QImage image = mesh->diffuseTexture.convertToFormat(QImage::Format_RGBA8888);
@@ -188,9 +211,10 @@ CpuMesh buildMesh(const aiScene* scene, const aiMesh* aiMesh,
   cpuMesh.name = name;
   cpuMesh.baseColor = materialDiffuse(scene, aiMesh->mMaterialIndex);
   cpuMesh.diffuseTexture = diffuseTexture;
+  bool hasExplicitMode = false;
   materialAlpha(scene, aiMesh->mMaterialIndex, &cpuMesh.opacity,
-                &cpuMesh.alphaMode, &cpuMesh.alphaCutoff);
-  inferAlphaModeFromTexture(&cpuMesh);
+                &cpuMesh.alphaMode, &cpuMesh.alphaCutoff, &hasExplicitMode);
+  inferAlphaModeFromTexture(&cpuMesh, hasExplicitMode);
 
   const QMatrix4x4 normalMatrix = transform.inverted().transposed();
 
