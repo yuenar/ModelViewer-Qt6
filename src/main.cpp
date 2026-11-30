@@ -73,6 +73,7 @@ int main(int argc, char* argv[]) {
                                  "Selected mesh diffuse color: r,g,b (0..1).", "rgb");
   QCommandLineOption screenshotOption("screenshot", "Save screenshot and exit.", "file");
   QCommandLineOption exportOption("export", "Export model and exit.", "file");
+  // D3：批量导出参数（转盘帧序列 / 四视图截图），与 --export 共用加载后的窗口
   QCommandLineOption turntableOption(
       "turntable", "Export N turntable frames into a directory.", "dir");
   QCommandLineOption framesOption("frames", "Turntable frame count.", "count",
@@ -390,6 +391,7 @@ int main(int argc, char* argv[]) {
       }
     }
 
+    // 模型加载完成后延时 1.2 秒再导出：等待首帧渲染与资源上传结束
     if (parser.isSet(turntableOption) || parser.isSet(viewShotsOption)) {
       const QString turntableDir =
           parser.isSet(turntableOption) ? parser.value(turntableOption)

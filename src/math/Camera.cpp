@@ -98,6 +98,7 @@ void Camera::zoom(float delta) {
     }
 }
 
+/// @brief 绕目标点与 Y 轴旋转指定角度（度），保持相机到目标的距离不变
 void Camera::orbitDegrees(float degrees) {
     const QQuaternion delta =
         QQuaternion::fromAxisAndAngle(QVector3D(0, 1, 0), degrees);

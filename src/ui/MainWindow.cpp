@@ -1087,6 +1087,7 @@ void MainWindow::setupMenus() {
     exportAction->setShortcut(QKeySequence::SaveAs);
     connect(exportAction, &QAction::triggered, this, &MainWindow::onExportModel);
 
+    // D3 导出扩展：转盘帧序列与四视图截图均先选目录，再调用导出函数并反馈结果
     QAction* turntableAction = fileMenu->addAction(tr("Export &Turntable..."));
     connect(turntableAction, &QAction::triggered, this, [this]() {
         const QString dir = QFileDialog::getExistingDirectory(
@@ -5183,6 +5184,8 @@ bool MainWindow::exportMeshesTo(const QString& path, QString* errorMessage) {
     if (suffix == "stl") {
         return ModelExporter::exportSTL(meshes, path, errorMessage);
     }
+    // GLB：收集节点层级、逐网格材质与局部变换后交给导出器；
+    // 没有显式节点时为每个网格建一个根节点，避免导出空场景
     if (suffix == "glb" || suffix == "gltf") {
         ModelExporter::GltfScene scene;
         scene.meshes = meshes;
@@ -5362,6 +5365,8 @@ bool MainWindow::saveScreenshotTo(const QString& path) {
     return m_rhiWidget->saveScreenshotEx(path, format, 95);
 }
 
+/// @brief 导出转盘序列：每帧绕 Y 轴旋转 360/frames 度并保存为 frame_NNN.png
+/// 用 processEvents 让渲染控件刷新，帧间短暂 sleep 避免截图早于画面更新
 bool MainWindow::exportTurntable(const QString& dir, int frames,
                                  QString* errorMessage) {
     if (!m_rhiWidget || dir.isEmpty() || frames <= 0) {
@@ -5397,6 +5402,8 @@ bool MainWindow::exportTurntable(const QString& dir, int frames,
     return true;
 }
 
+/// @brief 导出前/侧/顶/等轴测四张视图截图（视图预设 0/2/4/6）
+/// 每张截图前等待一帧完成，文件名固定为 front/side/top/iso.png
 bool MainWindow::exportViewScreenshots(const QString& dir,
                                        QString* errorMessage) {
     if (!m_rhiWidget || dir.isEmpty()) {

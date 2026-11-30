@@ -63,7 +63,8 @@ public:
 `setViewPreset(int, const BoundingBox&)`、`setProjectionType(ProjectionType)` /
 `projectionType()`、`beginRotate(const QPoint&)`、`rotate(from, to, viewport)`、
 `pan(const QPoint&)`、`zoom(float)`、`fitToView(const BoundingBox&)`、`reset()`、
-`setAspectRatio(float)`。
+`setAspectRatio(float)`，以及 `orbitDegrees(float)`（绕目标点与 Y 轴旋转指定角度，
+用于转盘导出；`RhiWidget::orbitCamera()` 调用后会记录视图状态并刷新）。
 
 相机对象禁止拷贝且 `fov` 没有 setter；移动端 `MobileRhiItemRenderer::synchronize()`
 只能用 `setPosition/setTarget/setUp/setProjectionType` 逐字段同步快照（两侧 fov 恒为默认 45°）。
@@ -139,6 +140,9 @@ for (const auto& vertex : vertices) {
     bbox.expand(vertex.position);
 }
 float normalLength = qMax(bbox.radius() * 0.15f, 0.05f);
+
+// 转盘导出：每帧绕 Y 轴旋转
+camera.orbitDegrees(360.0f / float(frames));
 
 // 轨迹球旋转
 TrackBall trackball;

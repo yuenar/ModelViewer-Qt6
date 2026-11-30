@@ -24,8 +24,11 @@ MobileRhiItem（`src/mobile/MobileRhiItem.h/.cpp`）是 QML 中的 3D 控件，�
 **主要功能：**
 - 菜单栏和工具栏管理
 - 中央渲染窗口的布局
-- 文件操作（打开、保存、导出）
+- 文件操作（打开、保存、导出；OBJ / STL / GLB；转盘与四视图截图；`.mvproj` 工程）
 - 视图模式切换
+- 对象层级树、多选/批量编辑、测量与标注管理、偏好设置、性能诊断面板
+- 统一撤销栈（名称/可见性/变换/材质/删除/复制，上限 100 条）、文件拖放与最近文件管理
+- 中英文界面切换（`--language auto|en|zh`）与关键错误提示、诊断包导出
 - 状态栏信息显示
 
 **核心组件：**
@@ -40,10 +43,17 @@ private:
     QStatusBar* m_statusBar;        // 状态栏
     
     // 对话框
-    LightDialog* m_lightDialog;     // 光照设置对话框
-    MaterialDialog* m_materialDialog; // 材质编辑对话框
+    LightDialog* m_lightDialog;     // 光照设置对话框（列表式多灯管理）
+    MaterialDialog* m_materialDialog; // 材质编辑对话框（含 alpha / 法线贴图参数）
 };
 ```
+
+**第二轮新增入口：** File → Export Turntable / Export View Screenshots；
+Tools → Preferences...（Ctrl+,）、Log Level、Export Diagnostic Package...、
+File Associations（Windows 用户级 Open with）、Gizmo（Move/Rotate/Scale/Local Axes）；
+View → Diagnostics Panel（F12）。`exportTurntable(dir, frames)` 逐帧调用
+`RhiWidget::orbitCamera()` 并写 `frame_000.png...`；`exportViewScreenshots(dir)`
+依次应用前/侧/顶/等轴测预设写 `front/side/top/iso.png`。
 
 ### RhiWidget.h/cpp
 基于 Qt RHI 的渲染窗口控件。
@@ -51,9 +61,11 @@ private:
 **主要功能：**
 - RHI 渲染上下文管理
 - 鼠标和键盘事件处理
-- 摄像机控制（轨道球）
+- 摄像机控制（轨道球、`orbitCamera()` 转盘旋转、视图预设）
 - 渲染循环和帧率控制
 - 窗口大小变化的响应
+- 三角形 BVH 拾取、多选/框选、gizmo 拖拽、测量/标注覆盖层
+- 节点层级树与父子变换合成、视图历史、性能计时（120 帧曲线 + 事件时间线）
 
 **事件处理：**
 ```cpp
@@ -106,6 +118,20 @@ private:
 - 金属度 (Metallic)
 - 粗糙度 (Roughness)
 - 法线贴图强度
+- 不透明度、alpha 模式（不透明 / 遮罩 / 混合）与阈值、法线贴图 Y 翻转
+
+### PreferencesDialog.h/cpp（第二轮新增）
+集中管理全局偏好（渲染模式 / 显示风格 / 抗锯齿与后处理 / 色调映射与曝光 /
+背景色 / 坐标轴与网格 / 裁剪 / 材质 / 多灯 / 测量单位 / gizmo 模式等），
+支持 Reset Defaults、语言下拉（跟随系统 / English / 简体中文），
+通过 `QSettings` 的 `preferences/*` 键读写；窗口几何与停靠布局用
+`saveGeometry()` / `saveState()` 持久化。
+
+### DiagnosticsPanel / 测量标注 UI（第二轮新增）
+F12 打开底部停靠的性能面板：近 120 帧时间曲线（>33 ms 标红）、后端/设备、
+FPS、渲染统计、最近事件列表与 CSV 报告导出。测量支持两点距离、三点角度、
+选中对象或整场景包围盒；标注锚定三维点并带引线，两者均可逐条删除与全部清除，
+写入场景 JSON / `.mvproj` 工程并合成到截图（gizmo 不进入截图）。
 
 ## 交互设计
 
@@ -122,6 +148,8 @@ private:
 - **N** - 显示法线
 - **L** - 切换光照
 - **S** - 切换阴影
+- **F12** - 性能诊断面板，**Ctrl+,** - 偏好设置
+- **W / E / R** - gizmo 平移 / 旋转 / 缩放（Tools → Gizmo 激活时），**L** - 局部坐标轴
 
 ### 菜单结构
 （以下为桌面端；移动端对应工具栏 + Drawer + StackView，见上表）
@@ -190,8 +218,10 @@ private:
 ### 多语言
 - **中文（简体）** - 默认语言
 - **英文** - 可选语言
-- **动态切换** - 运行时语言切换
-- **翻译文件** - Qt .ts 格式
+- **动态切换** - 运行时语言切换（菜单/偏好对话框；切换后重启生效）
+- **翻译文件** - `translations/modelviewer_zh_CN.ts`，由 `qt_add_lrelease` 编译为
+  `:/i18n/modelviewer_zh_CN.qm`；`--language auto|en|zh` 或偏好中的 Language 下拉选择
+- **当前范围** - 主菜单与 PreferencesDialog 已覆盖；其它对话框、对象面板与状态栏提示尚未翻译
 
 ### 本地化
 - **数字格式** - 地区相关的数字显示

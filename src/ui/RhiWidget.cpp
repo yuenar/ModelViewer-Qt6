@@ -2205,6 +2205,7 @@ void RhiWidget::applyViewPreset(int preset) {
     update();
 }
 
+/// @brief 转盘导出用：绕目标点与 Y 轴旋转相机，并记录到视图历史后刷新
 void RhiWidget::orbitCamera(float degrees) {
     m_camera.orbitDegrees(degrees);
     recordViewState();

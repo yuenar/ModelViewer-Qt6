@@ -9,7 +9,8 @@
 >
 > 实际参与编译的清单：phong、flat、wireframe、wire_overlay.frag、normals、normal_lines、
 > background、pbr、shadow_depth、shadowed_phong、skybox、selection、clipped_mesh、cap、
-> text3d、splitScreen、post、axis（均为 .vert/.frag，除 wire_overlay 只有 .frag）。
+> text3d、splitScreen、post、axis、bloom_bright.frag、bloom_blur.frag
+> （均为 .vert/.frag，除 wire_overlay、bloom_bright、bloom_blur 只有 .frag）。
 
 ## 着色器分类
 
@@ -94,6 +95,7 @@
 - 渲染立方体贴图天空盒
 - 支持环境光反射
 - 提供 360 度背景
+- 加载 HDRI 时由 `EnvironmentMap` 提供等距柱状原图（绑定 1），未加载时仍使用内置程序化天空盒
 
 #### irradiance_convolution.frag
 **辐照度卷积着色器**
@@ -114,6 +116,13 @@
 - 实现分屏对比效果
 - 支持多种分割方式
 - 用于渲染效果对比
+
+#### bloom_bright.frag / bloom_blur.frag
+**Bloom 后处理着色器（第二轮新增）**
+- `bloom_bright.frag` - 从半分辨率场景纹理中提取超过阈值的亮部
+- `bloom_blur.frag` - 水平 / 垂直两次高斯模糊（同一着色器通过方向 uniform 复用）
+- 最终在 `post.frag` 中叠加；`post.frag` 同时新增暗角与基于深度突变的屏幕空间描边
+- ACES 色调映射与 sRGB 编码也在 `post.frag` 末端完成，由后处理 UBO 开关控制
 
 ### 调试着色器
 

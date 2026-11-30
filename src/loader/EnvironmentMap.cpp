@@ -429,6 +429,8 @@ QString iblCacheDir() {
   return dir;
 }
 
+/// @brief IBL 缓存键：源像素内容哈希 + 源尺寸 + IBL 参数
+/// 用内容而非路径做键，源文件改名不会导致缓存失效，内容变化则必然失效
 quint64 iblCacheKey(const EnvironmentMap& map, int baseWidth, int mipLevels) {
   size_t hash = qHashBits(map.rgba.constData(),
                           size_t(map.rgba.size() * sizeof(float)),
@@ -440,6 +442,7 @@ quint64 iblCacheKey(const EnvironmentMap& map, int baseWidth, int mipLevels) {
   return quint64(hash) ? quint64(hash) : quint64(1);
 }
 
+/// @brief 读取磁盘缓存并校验魔数/版本/尺寸/层级尺寸，任一不符即视为未命中
 bool readIblCache(const QString& path, int expectWidth, int expectHeight,
                   EnvironmentIbl* out) {
   QFile file(path);
@@ -492,6 +495,7 @@ bool readIblCache(const QString& path, int expectWidth, int expectHeight,
   return true;
 }
 
+/// @brief 用 QSaveFile 原子写入 IBL 缓存，层级尺寸按递推公式写入供读取端校验
 void writeIblCache(const QString& path, const EnvironmentIbl& ibl) {
   QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly)) {
@@ -515,6 +519,8 @@ void writeIblCache(const QString& path, const EnvironmentIbl& ibl) {
 
 }  // namespace
 
+/// @brief 先查磁盘缓存，未命中则计算球面卷积 IBL 并写回缓存
+/// sourcePath 仅保留给诊断使用：缓存键基于像素内容，因而同名不同内容不会误命中
 EnvironmentIbl EnvironmentMap::loadOrComputeIbl(const QString& sourcePath,
                                                 const EnvironmentMap& map,
                                                 QString* error) {

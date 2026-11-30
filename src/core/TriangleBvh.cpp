@@ -45,6 +45,8 @@ void triangleBounds(const CpuMesh& mesh, int tri, QVector3D* bmin,
 
 }  // namespace
 
+/// @brief 为网格构建 BVH：收集有效三角形及其质心，再递归二分
+/// 索引越界的三角形会被跳过；空网格直接返回空树
 void TriangleBvh::build(const CpuMesh& mesh) {
   m_nodes.clear();
   m_triangles.clear();
@@ -83,6 +85,8 @@ void TriangleBvh::build(const CpuMesh& mesh) {
   buildNode(mesh, centroids, 0, m_triangles.size());
 }
 
+/// @brief 递归建树节点：包围盒覆盖所有子三角形，超过叶子上限时按质心最长轴二分
+/// 节点先入 m_nodes 再递归（vector 可能扩容），最后回填左右子节点索引
 int TriangleBvh::buildNode(const CpuMesh& mesh,
                            const QVector<QVector3D>& centroids, int start,
                            int end) {
@@ -143,6 +147,7 @@ int TriangleBvh::buildNode(const CpuMesh& mesh,
   return index;
 }
 
+/// @brief 射线与 AABB 的 slab 测试；invDir 为预计算的 1/方向（0 分量用大值代替）
 bool TriangleBvh::rayBox(const QVector3D& origin, const QVector3D& invDir,
                          const QVector3D& bmin, const QVector3D& bmax,
                          float maxT) {
@@ -170,6 +175,8 @@ bool TriangleBvh::rayBox(const QVector3D& origin, const QVector3D& invDir,
   return true;
 }
 
+/// @brief 查询最近命中距离：显式栈遍历 BVH，叶子内做 Möller–Trumbore 求交
+/// 用 bestT 实时收紧射线-AABB 测试的上界；栈满时丢弃剩余节点（深度有界时不会触发）
 float TriangleBvh::intersect(const CpuMesh& mesh, const QVector3D& origin,
                              const QVector3D& direction, float maxT) const {
   if (m_nodes.isEmpty() || m_triangles.isEmpty()) {

@@ -59,6 +59,28 @@ GPU 端网格数据管理类。
 - **FXAA** - 快速近似抗锯齿
 - **基于深度的 AO** - 深度驱动的暗角/环境光遮蔽后处理（`post.vert/frag`）
 
+### 第二轮增强（A/B 批次）
+
+- **线性工作流**：可选 ACES 近似色调映射 + sRGB 编码，离屏目标优先 RGBA16F
+  （失败回退 RGBA8），曝光可调（`--tonemap` / `--exposure`，默认关闭）
+- **逐材质贴图**：96 个纹理槽按内容哈希共享，每槽建 basic / shadowed / clipped
+  三类 SRB 变体；漫反射 / 法线 / 金属粗糙度三通道，缺失通道用 1×1 中性图；
+  逐对象建立完整 mip 链（CPU 降采样后分层上传）
+- **透明**：`Material::alphaMode`（OPAQUE / MASK / BLEND）、`opacity`、`alphaCutoff`；
+  混合管线关闭深度写入，透明对象后置并按各视口相机距离由远到近排序
+- **多光源**：帧 UBO 支持最多 8 盏方向光 / 点光 / 聚光，着色器按 `lightCount` 循环；
+  阴影只由第一盏灯产生
+- **阴影升级**：两级级联（近处 1.3R / 远处 3.6R）、5×5 可调 PCF、1024/2048/4096
+  分辨率、阴影因子调试视图；切换分辨率时在渲染线程重建资源
+- **后处理链**：半分辨率 Bloom（亮部提取 → 水平/垂直高斯 → 叠加，
+  `bloom_bright.frag` / `bloom_blur.frag`）、暗角、基于深度突变的描边，
+  可与 FXAA / AO / 色调映射叠加
+- **HDRI / IBL**：`EnvironmentMap` 加载的等距柱状图上传为环境纹理，
+  `EnvironmentIbl` 层级上传为带 mip 的 IBL（PBR 绑定 7；漫反射取最粗级并乘 π，
+  镜面按 `sqrt(roughness)` 选级）；未加载时仍走程序化天空盒
+- **拾取加速**：`RhiMesh` 持有 `TriangleBvh`，几何/变换/蒙皮变化后惰性重建，
+  桌面与移动端拾取共用
+
 ## 技术架构
 
 ### RHI 抽象层

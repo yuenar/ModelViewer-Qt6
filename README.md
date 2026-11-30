@@ -43,7 +43,7 @@ ModelViewer-Qt6 is a modern 3D model viewer that leverages Qt6's RHI (Rendering 
 - **Clipping Plane**: Geometric clipping display
 - **Split Screen**: Multi-rendering mode comparison
 
-### Implementation Status (2026-11-21)
+### Implementation Status (2026-11-30)
 
 All 12 render modes are implemented and verified on Windows (D3D11):
 Phong, Wireframe (deduplicated edges), normal RGB, face/vertex normal lines,
@@ -82,6 +82,46 @@ Additional implemented features:
 
 All planned feature groups are implemented.
 
+### Second-Round Enhancements (2026-11-30)
+
+The latest commits add a second enhancement round on top of the features above.
+The full checklist, known limits and verification notes live in
+`docs/04_功能增强计划_第二轮.md`. Highlights:
+
+- **Rendering quality**: optional linear workflow with ACES tone mapping
+  (`--tonemap`, `--exposure`), per-material texture slots (color / normal /
+  metallic-roughness, content-hash dedup, full mip chains), alpha modes
+  (opaque / mask / blend) with a distance-sorted transparent pass.
+- **Lighting and environment**: up to 8 lights (directional / point / spot) with a
+  list-style Light Dialog, 2-level cascaded shadows with adjustable PCF and
+  1K/2K/4K resolution plus a shadow debug view, Bloom / vignette / depth outline
+  post effects, HDRI loading (Radiance HDR and Qt-decodable LDR) with a
+  disk-cached spherical-convolution IBL.
+- **Picking and editing**: per-mesh triangle BVH shared by desktop and Android,
+  multi-selection / rubber-band selection with batch operations, a node
+  hierarchy tree with branch visibility / isolate / parent chain / parent-child
+  transforms, a viewport transform gizmo (move / rotate / scale, Shift snapping),
+  and a unified undo stack (100 commands per document).
+- **Documents and files**: `.mvproj` project files (version 2 JSON, optional
+  asset bundling), drag & drop, repeated `--model` arguments, pinned recent
+  files, and Windows user-level "Open with" registration.
+- **Measurement and annotation**: two-point distance, three-point angle,
+  bounding-box size, 3D-anchored notes with leader lines, per-item management,
+  mm/cm/m/in display units, persisted in scenes/projects and composited into
+  screenshots.
+- **Diagnostics and engineering**: a performance panel (F12, 120-frame graph +
+  event timeline + CSV report), unified rotating logs, environment snapshots,
+  diagnostic packages (`Tools → Export Diagnostic Package...`,
+  `--diagnostic-package`), QtTest unit tests, screenshot baseline comparison and
+  Windows CI (`ctest`, `.github/workflows/ci.yml`).
+- **Preferences and i18n**: `Tools → Preferences...` (Ctrl+,) with
+  reset-to-defaults, persisted window geometry/dock state, and Chinese/English
+  main menus and Preferences dialog (`--language auto|en|zh`).
+- **Export**: glTF 2.0 binary (`.glb`) with node hierarchy, PBR materials and
+  embedded PNG textures, turntable PNG sequences
+  (`--turntable <dir> --frames N`), and four-view screenshots
+  (`--view-shots <dir>`).
+
 ### Rendering Effects Gallery
 
 #### Basic Rendering
@@ -118,14 +158,19 @@ ModelViewer-Qt6/
 ├── src/                    # Source code directory
 │   ├── core/               # Core data structures
 │   │   ├── CpuMesh.h      # CPU-side mesh data
-│   │   ├── Light.h         # Light data structure
-│   │   └── Material.h      # Material data structure
-│   ├── loader/             # Model loader
+│   │   ├── Light.h         # Light data structure (up to 8 lights)
+│   │   ├── Material.h      # Material data structure (PBR + alpha)
+│   │   ├── TriangleBvh.h/.cpp  # Triangle BVH for ray picking
+│   │   ├── Log.h/.cpp      # Unified rotating log + environment snapshot
+│   │   └── IblData.h       # Precomputed equirectangular IBL levels
+│   ├── loader/             # Model loader and exporters
 │   │   ├── ModelLoader.h    # Loader interface
-│   │   └── ModelLoader.cpp # Assimp implementation
+│   │   ├── ModelLoader.cpp # Assimp implementation
+│   │   ├── ModelExporter.h/.cpp # OBJ / STL / glTF 2.0 binary (GLB)
+│   │   └── EnvironmentMap.h/.cpp # HDRI loading + cached IBL
 │   ├── math/               # Math library
 │   │   ├── BoundingBox.h   # Bounding box calculation
-│   │   ├── Camera.h        # Camera control
+│   │   ├── Camera.h        # Camera control (incl. orbitDegrees)
 │   │   ├── Camera.cpp
 │   │   ├── TrackBall.h     # Trackball controller
 │   │   └── TrackBall.cpp
@@ -138,7 +183,8 @@ ModelViewer-Qt6/
 │   │   ├── MainWindow.h    # Main window
 │   │   ├── MainWindow.cpp
 │   │   ├── RhiWidget.h     # RHI rendering widget
-│   │   └── RhiWidget.cpp
+│   │   ├── RhiWidget.cpp
+│   │   └── PreferencesDialog / diagnostics / measurement UI
 │   ├── net/ plugin/        # Desktop-only collaboration / script plugins
 │   ├── mobile/             # Android bridge layer
 │   │   ├── MobileViewerBridge.h/.cpp
@@ -152,9 +198,15 @@ ModelViewer-Qt6/
 ├── android/                # Android manifest + launcher icon
 ├── scripts/                # build_android.ps1
 ├── run.bat                 # adb launch + filtered logcat for Android
+├── tests/                  # QtTest unit tests + screenshot baseline comparison
+│   ├── test_core.cpp       # Math / BVH / loader / exporter / log / i18n tests
+│   ├── smoke_compare.cpp   # Render screenshots and compare with baselines
+│   └── baseline/           # Four reference PNGs
+├── translations/           # modelviewer_zh_CN.ts (Chinese menu + preferences)
+├── .github/workflows/ci.yml # Windows build + ctest
 ├── res/                  # Resource files
 ├── textures/              # Texture resources
-├── fonts/                # Font files
+├── fonts/                # Font files (placeholder)
 └── docs/                 # Documentation directory
 ```
 
@@ -233,6 +285,14 @@ build/ModelViewer.exe
 > vcpkg 模式下 `VCPKG_APPLOCAL_DEPS` 默认关闭，避免 `applocal.ps1` 在部分
 > PowerShell/AMSI 环境崩溃；部署走 PATH 或 `windeployqt`。
 
+##### Tests (after building)
+```bash
+ctest --test-dir build --output-on-failure
+```
+`core` runs the QtTest unit suite; `smoke_screenshots` renders four fixed
+scenes and compares them with `tests/baseline/` (see `tests/README.md`).
+The Windows CI workflow runs the same command (`cmake --build` first).
+
 ##### Linux (Ubuntu/Debian)
 ```bash
 # 1. Install dependencies
@@ -271,7 +331,7 @@ cmake --build . --config Release
 5. **Multi-View**: View → Multi-View (4 viewports)
 6. **Object Dock**: right side, visibility + translate/rotate/scale + undo/redo
 7. **Parametric Surfaces**: File → New Parametric Surface
-8. **Export**: File → Save As / Export (OBJ / STL)
+8. **Export**: File → Save As / Export (OBJ / STL / GLB)
 
 #### Advanced Features
 - **Material Settings**: Tools → Material Settings, adjust lighting parameters
@@ -296,7 +356,17 @@ cmake --build . --config Release
 - **View History**: View → View History (Back / Forward, Alt+Left / Alt+Right)
 - **Automation flags**: `--msaa`, `--fxaa`, `--ao`, `--animate`, `--anim-time`,
   `--script`, `--scene-export`, `--scene-import`, `--collab-host`,
-  `--collab-join`, `--stats`
+  `--collab-join`, `--stats`, `--tonemap`, `--exposure`, `--language`,
+  `--diagnostic-package`, `--turntable`, `--frames`, `--view-shots`
+- **Second-round UI**: `.mvproj` project open/save (with optional asset
+  bundling), drag & drop models, hierarchy tree + gizmo (`Tools → Gizmo`),
+  multi-select / batch edit, measurement and annotation managers,
+  `Tools → Preferences...` (Ctrl+,), `View → Diagnostics Panel` (F12),
+  `Tools → Log Level` and `Tools → Export Diagnostic Package...`
+- **Exports**: File → Save As / Export writes `.glb` (node hierarchy, PBR
+  materials, embedded PNG textures); File → Export Turntable writes
+  `frame_000.png...`; File → Export View Screenshots writes
+  `front/side/top/iso.png`. Animation/skinning is not exported to GLB.
 - **Desktop only**: script/shader/tool editors, C++ plugins and collaboration live in
   `src/ui/`, `src/net/` and `src/plugin/` and are **not built on Android**
 
@@ -311,6 +381,8 @@ cmake --build . --config Release
 - `Ctrl+P`: Play/pause animation
 - `Alt+Left` / `Alt+Right`: View history back / forward
 - `F11`: Fullscreen
+- `F12`: Diagnostics panel
+- `Ctrl+,`: Preferences dialog
 
 ### Development Guide
 
@@ -364,8 +436,17 @@ cmake --build . --config Release
    - Verify dependency library versions
    - Check CMake configuration
    - Verify compiler version
+   - Rebuild entirely after changing class headers (stale `.obj` files can
+     cause unrelated crashes); run `ctest --test-dir build --output-on-failure`
 
-4. **Android runtime / packaging issues**
+4. **Rendering or loading errors**
+   - Check `<AppLocalData>/logs/modelviewer.log` (rotates at 2 MB, 3 backups)
+   - Use `Tools → Export Diagnostic Package...` (`--diagnostic-package`) to
+     collect `environment.txt`, `log.txt` and `scene.json`
+   - Adjust verbosity with `Tools → Log Level` or
+     `MODELVIEWER_LOG_LEVEL=debug`
+
+5. **Android runtime / packaging issues**
    - `Cannot find application binary ... libModelViewer_arm64-v8a.so`: Debug postfix `d` must be
      disabled (`CMAKE_DEBUG_POSTFIX ""`)
    - `UnsatisfiedLinkError: libomp.so not found`: Android build must not link OpenMP
@@ -457,7 +538,7 @@ ModelViewer-Qt6 是一个现代化的 3D 模型查看器，使用 Qt6 的 RHI（
 - **裁剪平面**：几何体裁剪显示
 - **分屏对比**：多种渲染模式对比
 
-### 实现状态（2026-11-21）
+### 实现状态（2026-11-30）
 
 12 种渲染模式已全部实现并在 Windows（D3D11）验证通过：
 Phong、线框（去重线段）、法线 RGB、面/顶点法线线段、平面着色、
@@ -489,6 +570,36 @@ PBR（Cook-Torrance + metallic/roughness）、阴影映射（比较采样器 + 3
 - 命令行自动化参数（`--help`）
 
 计划内的功能组已全部实现。
+
+### 第二轮增强（2026-11-30）
+
+最近提交在上述能力之上又完成了一轮增强，完整的改动清单、已知限制与验证记录见
+`docs/04_功能增强计划_第二轮.md`。要点如下：
+
+- **画质**：可选线性工作流与 ACES 色调映射（`--tonemap`、`--exposure`）；
+  逐材质贴图槽（颜色 / 法线 / 金属粗糙度，按内容哈希去重、完整 mip 链）；
+  alpha 模式（不透明 / 遮罩 / 混合）与按视距排序的透明绘制。
+- **光照与环境**：最多 8 盏灯（方向光 / 点光 / 聚光，列表式灯光对话框）；
+  两级级联阴影 + 可调 PCF + 1K/2K/4K 分辨率 + 阴影调试视图；
+  Bloom / 暗角 / 深度描边后处理；HDRI 加载（Radiance HDR 与 Qt 可解码的 LDR）
+  与磁盘缓存的球面卷积 IBL。
+- **拾取与编辑**：桌面 / 移动端共用的逐网格三角形 BVH；多选与框选及批量操作；
+  节点层级树（分支显隐 / 隔离 / 父级链 / 父子变换）；视口变换 gizmo
+  （平移 / 旋转 / 缩放，Shift 吸附）；统一撤销栈（每文档上限 100 条）。
+- **文档与文件**：`.mvproj` 工程文件（版本 2 JSON，可打包资源）；拖放打开；
+  可重复的 `--model` 多模型参数；最近文件固定；Windows 用户级 “Open with” 注册。
+- **测量与标注**：两点测距、三点测角、包围盒尺寸；三维锚定标注与引线；
+  逐条管理；mm/cm/m/in 显示单位；写入场景 / 工程并合成到截图。
+- **诊断与工程化**：性能面板（F12，120 帧曲线 + 事件时间线 + CSV 报告）；
+  统一分级日志与轮转、环境快照、诊断包（`Tools → Export Diagnostic Package...`、
+  `--diagnostic-package`）；QtTest 单测、截图基线比对与 Windows CI
+  （`ctest`、`.github/workflows/ci.yml`）。
+- **偏好与双语**：`Tools → Preferences...`（Ctrl+,）集中设置并可恢复默认；
+  窗口几何与停靠布局持久化；主菜单与偏好对话框支持中英切换
+  （`--language auto|en|zh`）。
+- **导出**：glTF 2.0 二进制（`.glb`，含节点层级、PBR 材质与内嵌 PNG 贴图）；
+  转盘 PNG 序列（`--turntable <dir> --frames N`）；四视图截图
+  （`--view-shots <dir>`）。GLB 不导出骨骼 / 蒙皮动画。
 
 ### 渲染效果展示
 
@@ -526,14 +637,19 @@ ModelViewer-Qt6/
 ├── src/                    # 源代码目录
 │   ├── core/               # 核心数据结构
 │   │   ├── CpuMesh.h      # CPU 端网格数据
-│   │   ├── Light.h         # 光源数据结构
-│   │   └── Material.h      # 材质数据结构
-│   ├── loader/             # 模型加载器
+│   │   ├── Light.h         # 光源数据结构（最多 8 盏灯）
+│   │   ├── Material.h      # 材质数据结构（PBR + 透明度）
+│   │   ├── TriangleBvh.h/.cpp  # 射线拾取用的三角形 BVH
+│   │   ├── Log.h/.cpp      # 统一分级日志与轮转、环境快照
+│   │   └── IblData.h       # 等距柱状 IBL 预计算层级
+│   ├── loader/             # 模型加载器与导出器
 │   │   ├── ModelLoader.h    # 加载器接口
-│   │   └── ModelLoader.cpp # Assimp 加载实现
+│   │   ├── ModelLoader.cpp # Assimp 加载实现
+│   │   ├── ModelExporter.h/.cpp # OBJ / STL / glTF 2.0 二进制（GLB）
+│   │   └── EnvironmentMap.h/.cpp # HDRI 加载与 IBL 磁盘缓存
 │   ├── math/               # 数学库
 │   │   ├── BoundingBox.h   # 包围盒计算
-│   │   ├── Camera.h        # 摄像机控制
+│   │   ├── Camera.h        # 摄像机控制（含 orbitDegrees）
 │   │   ├── Camera.cpp
 │   │   ├── TrackBall.h     # 轨迹球控制器
 │   │   └── TrackBall.cpp
@@ -546,7 +662,8 @@ ModelViewer-Qt6/
 │   │   ├── MainWindow.h    # 主窗口
 │   │   ├── MainWindow.cpp
 │   │   ├── RhiWidget.h     # RHI 渲染控件
-│   │   └── RhiWidget.cpp
+│   │   ├── RhiWidget.cpp
+│   │   └── PreferencesDialog / 诊断面板 / 测量标注 UI
 │   ├── net/ plugin/        # 桌面协作会话 / 脚本插件（Android 不编译）
 │   ├── mobile/             # Android 桥接层
 │   │   ├── MobileViewerBridge.h/.cpp
@@ -560,9 +677,15 @@ ModelViewer-Qt6/
 ├── android/               # AndroidManifest.xml + 图标
 ├── scripts/               # build_android.ps1
 ├── run.bat                # adb 启动 + 仅显示本进程日志
+├── tests/                  # QtTest 单测 + 截图基线比对
+│   ├── test_core.cpp       # 数学 / BVH / 加载 / 导出 / 日志 / 翻译用例
+│   ├── smoke_compare.cpp   # 启动程序渲染并与基线逐像素比较
+│   └── baseline/           # 4 张参考 PNG
+├── translations/           # modelviewer_zh_CN.ts（菜单与偏好对话框中文翻译）
+├── .github/workflows/ci.yml # Windows 构建 + ctest
 ├── res/                  # 资源文件
 ├── textures/              # 纹理资源
-├── fonts/                # 字体文件
+├── fonts/                # 字体目录（当前为空占位）
 └── docs/                 # 文档目录
 ```
 
@@ -621,6 +744,14 @@ build/Release/ModelViewer.exe
 > 默认关闭 `VCPKG_APPLOCAL_DEPS`，避免 `applocal.ps1` 在部分环境的
 > PowerShell/AMSI 崩溃；依赖通过 PATH 或 `windeployqt` 部署。
 
+#### 测试（构建完成后）
+```bash
+ctest --test-dir build --output-on-failure
+```
+`core` 运行 QtTest 单元测试；`smoke_screenshots` 渲染 4 个固定场景并与
+`tests/baseline/` 逐像素比对，详见 `tests/README.md`。Windows CI 使用同一命令
+（先执行 `cmake --build`）。
+
 #### Linux/macOS
 ```bash
 # 1. 安装依赖
@@ -656,7 +787,7 @@ make -j$(nproc)
 5. **多视口**：视图 → Multi-View（四视口）
 6. **对象面板**：右侧，可见性 + 平移/旋转/缩放 + 撤销/重做
 7. **参数曲面**：文件 → New Parametric Surface
-8. **导出**：文件 → Save As / Export（OBJ / STL）
+8. **导出**：文件 → Save As / Export（OBJ / STL / GLB）
 
 ### 高级功能
 - **材质设置**：工具 → 材质设置，调整光照参数
@@ -678,7 +809,15 @@ make -j$(nproc)
 - **视图历史**：视图 → View History（Back / Forward，Alt+← / Alt+→）
 - **自动化参数**：`--msaa`、`--fxaa`、`--ao`、`--animate`、`--anim-time`、
   `--script`、`--shader`、`--scene-export`、`--scene-import`、`--collab-host`、
-  `--collab-join`、`--collab-token`、`--stats`
+  `--collab-join`、`--collab-token`、`--stats`、`--tonemap`、`--exposure`、
+  `--language`、`--diagnostic-package`、`--turntable`、`--frames`、`--view-shots`
+- **第二轮界面**：`.mvproj` 工程打开/保存（可打包资源）、拖放打开模型、
+  层级树与 gizmo（`Tools → Gizmo`）、多选与批量编辑、测量/标注逐条管理、
+  `Tools → Preferences...`（Ctrl+,）、`View → Diagnostics Panel`（F12）、
+  `Tools → Log Level`、`Tools → Export Diagnostic Package...`
+- **导出**：文件 → Save As / Export 输出 `.glb`（节点层级、PBR 材质、内嵌 PNG 贴图）；
+  文件 → Export Turntable 输出 `frame_000.png...`；文件 → Export View Screenshots
+  输出 `front/side/top/iso.png`。GLB 不导出骨骼 / 蒙皮动画。
 - **仅桌面**：脚本/着色器/工具编辑器、C++ 插件、协作功能位于 `src/ui/`、`src/net/`、
   `src/plugin/`，Android 构建不编译
 
@@ -693,6 +832,8 @@ make -j$(nproc)
 - `Ctrl+P`：播放/暂停动画
 - `Alt+←` / `Alt+→`：视图历史后退 / 前进
 - `F11`：全屏模式
+- `F12`：性能诊断面板
+- `Ctrl+,`：偏好设置对话框
 
 ## 开发指南
 
@@ -746,8 +887,16 @@ make -j$(nproc)
    - 确认依赖库版本
    - 检查 CMake 配置
    - 验证编译器版本
+   - 修改类头文件后须整体 Rebuild（旧 `.obj` 可能导致无关崩溃）；
+     用 `ctest --test-dir build --output-on-failure` 验证
 
-4. **Android 运行 / 打包问题**
+4. **渲染 / 加载异常**
+   - 查看 `<AppLocalData>/logs/modelviewer.log`（2 MB 轮转，保留 3 份）
+   - 用 `Tools → Export Diagnostic Package...`（`--diagnostic-package`）导出
+     `environment.txt`、`log.txt`、`scene.json`
+   - 通过 `Tools → Log Level` 或 `MODELVIEWER_LOG_LEVEL=debug` 调整日志级别
+
+5. **Android 运行 / 打包问题**
    - `Cannot find application binary ... libModelViewer_arm64-v8a.so`：必须清空 Debug 后缀
      （`CMAKE_DEBUG_POSTFIX ""`）
    - `UnsatisfiedLinkError: libomp.so not found`：Android 端不要链接 OpenMP

@@ -38,6 +38,7 @@ QStringList g_recent;
 Log::Level g_level = Log::Level::Info;
 bool g_installed = false;
 
+/// @brief 把 Qt 消息类型映射到统一日志级别（Fatal 按 Error 处理）
 Log::Level levelFromQt(QtMsgType type) {
   switch (type) {
     case QtDebugMsg:
@@ -53,6 +54,7 @@ Log::Level levelFromQt(QtMsgType type) {
   return Log::Level::Info;
 }
 
+/// @brief 日志行中的单字符级别标记：D/I/W/E
 QString levelTag(Log::Level level) {
   switch (level) {
     case Log::Level::Debug:
@@ -67,6 +69,8 @@ QString levelTag(Log::Level level) {
   return "I";
 }
 
+/// @brief 按大小轮转日志文件（调用方须持有 g_mutex）
+/// 保留 modelviewer.log.1 ~ .3，覆盖最旧的 .3 后依次前移
 void rotateLocked() {
   if (!g_file.isOpen() || g_file.size() < kMaxLogBytes) {
     return;
@@ -82,6 +86,8 @@ void rotateLocked() {
   (void)g_file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text);
 }
 
+/// @brief 接管 qDebug/qInfo/qWarning/qCritical 的消息处理器
+/// 内存记录最近 500 行供诊断包使用；Warning 及以上同时输出到 stderr
 void messageHandler(QtMsgType type, const QMessageLogContext&, const QString& msg) {
   const Log::Level level = levelFromQt(type);
   // 错误始终记录，其余按当前级别过滤
@@ -117,6 +123,8 @@ void messageHandler(QtMsgType type, const QMessageLogContext&, const QString& ms
 
 namespace Log {
 
+/// @brief 安装日志系统：先定级别，再创建 AppLocalData/logs 并接管 Qt 消息处理器
+/// 级别优先级：MODELVIEWER_LOG_LEVEL 环境变量 > 构建类型默认值
 void install() {
   if (g_installed) {
     return;
@@ -179,6 +187,7 @@ QString levelName(Level level) {
   return "Info";
 }
 
+/// @brief 解析级别字符串；支持 debug/info/warning(warn)/error，空串视为失败
 bool levelFromString(const QString& text, Level* level) {
   const QString normalized = text.trimmed().toLower();
   if (normalized.isEmpty() || !level) {
@@ -202,6 +211,7 @@ QString logFilePath() {
   return g_logPath;
 }
 
+/// @brief 生成诊断包用的环境快照：应用、Qt、OS、CPU、可执行文件路径与配置路径
 QString environmentSnapshot() {
   QStringList lines;
   lines << "Application: " +
@@ -221,6 +231,7 @@ QString environmentSnapshot() {
   return lines.join('\n');
 }
 
+/// @brief 返回内存中最新的 maxLines 行（按时间正序），供导出诊断包使用
 QStringList recentLines(int maxLines) {
   QMutexLocker locker(&g_mutex);
   if (maxLines <= 0 || maxLines >= g_recent.size()) {

@@ -1,3 +1,7 @@
+// 模型导出实现：OBJ / STL 文本格式与 glTF 2.0 二进制（GLB）。
+// GLB 路径由 MainWindow::exportMeshesTo() 传入节点层级、逐网格材质与局部变换，
+// 这里负责打包 bufferView/accessor、贴图 PNG 与 GLB 头，不改动场景数据。
+
 #include "ModelExporter.h"
 
 #include <QBuffer>
@@ -16,6 +20,7 @@
 
 namespace {
 
+/// @brief 把失败原因写回可选的错误字符串，避免调用方收到空提示
 void setError(QString* errorMessage, const QString& message) {
     if (errorMessage) {
         *errorMessage = message;
@@ -26,6 +31,8 @@ void setError(QString* errorMessage, const QString& message) {
 
 namespace ModelExporter {
 
+/// @brief 导出 Wavefront OBJ：每个网格一个 o 段，写出位置/法线与三角面索引
+/// @note OBJ 不携带贴图与材质参数；索引用 vertexOffset 做全局偏移
 bool exportOBJ(const QVector<CpuMesh>& meshes, const QString& path,
                QString* errorMessage) {
     QSaveFile file(path);
@@ -77,6 +84,8 @@ bool exportOBJ(const QVector<CpuMesh>& meshes, const QString& path,
     return file.commit();
 }
 
+/// @brief 导出 ASCII STL：逐三角面写出面法线与三个顶点
+/// @note 退化三角形回退为 (0,1,0) 法线，避免除零
 bool exportSTL(const QVector<CpuMesh>& meshes, const QString& path,
                QString* errorMessage) {
     QSaveFile file(path);
@@ -125,6 +134,13 @@ bool exportSTL(const QVector<CpuMesh>& meshes, const QString& path,
     return file.commit();
 }
 
+/// @brief 导出 glTF 2.0 二进制（.glb）
+///
+/// 步骤：① 把顶点属性与索引写入连续 BIN 段并登记 bufferView/accessor；
+/// ② 把逐网格材质映射为 pbrMetallicRoughness，贴图编码为 PNG 内嵌；
+/// ③ 还原场景节点层级与网格局部变换；④ 按 GLB 规范拼接 JSON/BIN 两个 chunk。
+/// @note 不导出骨骼、蒙皮与动画（网格按静止顶点写出）；Phong 的
+/// specular/shininess/ambient 不在 glTF PBR 模型内，会被忽略。
 bool exportGLB(const GltfScene& scene, const QString& path,
                QString* errorMessage) {
     const int meshCount = scene.meshes.size();
@@ -140,13 +156,16 @@ bool exportGLB(const GltfScene& scene, const QString& path,
     QJsonArray materialsJson;
     QJsonArray imagesJson;
     QJsonArray texturesJson;
-    QHash<qint64, int> imageCache;  // QImage cacheKey -> image index
+    // QImage cacheKey -> image index；同一内容的多张贴图只内嵌一次
+    QHash<qint64, int> imageCache;
 
+    // glTF 要求 bufferView 起始偏移按 4 字节对齐
     auto alignBin = [&bin]() {
         while (bin.size() % 4 != 0) {
             bin.append('\0');
         }
     };
+    // target：34962 = ARRAY_BUFFER（顶点属性），34963 = ELEMENT_ARRAY_BUFFER（索引）
     auto addView = [&bin, &bufferViews, &alignBin](const QByteArray& data,
                                                    int target) {
         alignBin();
@@ -162,6 +181,7 @@ bool exportGLB(const GltfScene& scene, const QString& path,
         bufferViews.append(view);
         return bufferViews.size() - 1;
     };
+    // componentType：5126 = FLOAT，5125 = UNSIGNED_INT；type 如 VEC3 / SCALAR
     auto addAccessor = [&accessors](int view, int componentType, int count,
                                     const QString& type) {
         QJsonObject accessor;
@@ -173,6 +193,7 @@ bool exportGLB(const GltfScene& scene, const QString& path,
         accessors.append(accessor);
         return accessors.size() - 1;
     };
+    // 把 QImage 编码为 PNG 写入 BIN，并建立 image/texture/sampler 三项；返回 -1 表示跳过
     auto addImage = [&](QImage image) -> int {
         if (image.isNull()) {
             return -1;
@@ -208,6 +229,7 @@ bool exportGLB(const GltfScene& scene, const QString& path,
             continue;
         }
 
+        // 顶点属性按 float 小端写入：位置/法线 VEC3、UV VEC2、切线 VEC4
         QByteArray positions;
         QByteArray normals;
         QByteArray uvs;
@@ -253,6 +275,7 @@ bool exportGLB(const GltfScene& scene, const QString& path,
         const int vertexCount = mesh.vertices.size();
         const int positionAccessor =
             addAccessor(positionView, 5126, vertexCount, "VEC3");
+        // glTF 规范要求 POSITION accessor 带 min/max，供客户端快速计算包围盒
         QJsonObject positionAccessorJson =
             accessors.at(positionAccessor).toObject();
         QJsonArray minArray{double(bmin.x()), double(bmin.y()),
@@ -271,6 +294,7 @@ bool exportGLB(const GltfScene& scene, const QString& path,
         const int indexAccessor =
             addAccessor(indexView, 5125, mesh.indices.size(), "SCALAR");
 
+        // 材质按网格下标一一对应；缺失时使用默认材质
         const Material material =
             meshIndex < scene.materials.size() ? scene.materials[meshIndex]
                                                : Material();
@@ -304,6 +328,7 @@ bool exportGLB(const GltfScene& scene, const QString& path,
         if (alphaMode == 1) {
             materialJson.insert("alphaCutoff", double(material.alphaCutoff));
         }
+        // DirectX 约定的法线图需要沿 Y 镜像后再导出为 glTF 约定
         QImage normalImage = mesh.normalTexture;
         if (!normalImage.isNull()) {
             if (material.normalFlipY) {
@@ -460,12 +485,15 @@ bool exportGLB(const GltfScene& scene, const QString& path,
     alignBin();
     root.insert("buffers", QJsonArray{QJsonObject{{"byteLength", bin.size()}}});
 
+    // JSON chunk 也必须用空格补到 4 字节边界（BIN chunk 紧随其后）
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
     while (json.size() % 4 != 0) {
         json.append(' ');
     }
 
+    // GLB = 12 字节头 + JSON chunk 头/数据 + BIN chunk 头/数据
     QByteArray glb;
+    // 以小端序写 32 位长度与 chunk 类型
     auto appendU32 = [](QByteArray& out, quint32 value) {
         out.append(char(value & 0xFF));
         out.append(char((value >> 8) & 0xFF));
@@ -473,14 +501,14 @@ bool exportGLB(const GltfScene& scene, const QString& path,
         out.append(char((value >> 24) & 0xFF));
     };
     const quint32 totalLength = quint32(12 + 8 + json.size() + 8 + bin.size());
-    appendU32(glb, 0x46546C67);  // 'glTF'
-    appendU32(glb, 2);
-    appendU32(glb, totalLength);
+    appendU32(glb, 0x46546C67);  // 魔数 'glTF'
+    appendU32(glb, 2);           // glTF 版本 2.0
+    appendU32(glb, totalLength); // 文件总长度
     appendU32(glb, quint32(json.size()));
-    appendU32(glb, 0x4E4F534A);  // 'JSON'
+    appendU32(glb, 0x4E4F534A);  // chunk 类型 'JSON'
     glb.append(json);
     appendU32(glb, quint32(bin.size()));
-    appendU32(glb, 0x004E4942);  // 'BIN'
+    appendU32(glb, 0x004E4942);  // chunk 类型 'BIN\0'
     glb.append(bin);
 
     QSaveFile file(path);
