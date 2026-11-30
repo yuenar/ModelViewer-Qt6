@@ -73,6 +73,13 @@ int main(int argc, char* argv[]) {
                                  "Selected mesh diffuse color: r,g,b (0..1).", "rgb");
   QCommandLineOption screenshotOption("screenshot", "Save screenshot and exit.", "file");
   QCommandLineOption exportOption("export", "Export model and exit.", "file");
+  QCommandLineOption turntableOption(
+      "turntable", "Export N turntable frames into a directory.", "dir");
+  QCommandLineOption framesOption("frames", "Turntable frame count.", "count",
+                                  "60");
+  QCommandLineOption viewShotsOption(
+      "view-shots", "Export front/side/top/iso screenshots into a directory.",
+      "dir");
   QCommandLineOption delayOption("delay", "Delay before screenshot (ms).", "ms", "2000");
   QCommandLineOption msaaOption("msaa", "MSAA sample count (1/2/4/8).", "samples", "1");
   QCommandLineOption fxaaOption("fxaa", "Enable FXAA post-processing.");
@@ -134,6 +141,9 @@ int main(int argc, char* argv[]) {
   parser.addOption(colorOption);
   parser.addOption(screenshotOption);
   parser.addOption(exportOption);
+  parser.addOption(turntableOption);
+  parser.addOption(framesOption);
+  parser.addOption(viewShotsOption);
   parser.addOption(delayOption);
   parser.addOption(msaaOption);
   parser.addOption(fxaaOption);
@@ -302,7 +312,8 @@ int main(int argc, char* argv[]) {
                             &sceneExportOption, &sceneImportOption,
                             &projectExportOption, &shaderOption,
                             &diagnosticPackageOption, &screenshotOption,
-                            &exportOption, &modelPaths]() {
+                            &exportOption, &turntableOption, &framesOption,
+                            &viewShotsOption, &modelPaths]() {
     if (modelPaths.size() > 1) {
       window.setMultiView(true);
     }
@@ -378,6 +389,26 @@ int main(int argc, char* argv[]) {
         QTimer::singleShot(150, qApp, &QApplication::quit);
       }
     }
+
+    if (parser.isSet(turntableOption) || parser.isSet(viewShotsOption)) {
+      const QString turntableDir =
+          parser.isSet(turntableOption) ? parser.value(turntableOption)
+                                        : QString();
+      const QString viewsDir =
+          parser.isSet(viewShotsOption) ? parser.value(viewShotsOption)
+                                        : QString();
+      const int frames = qMax(4, parser.value(framesOption).toInt());
+      QTimer::singleShot(1200, qApp, [&window, turntableDir, viewsDir, frames]() {
+        QString error;
+        if (!turntableDir.isEmpty()) {
+          window.exportTurntable(turntableDir, frames, &error);
+        }
+        if (!viewsDir.isEmpty()) {
+          window.exportViewScreenshots(viewsDir, &error);
+        }
+        qApp->quit();
+      });
+    }
   };
 
   auto captureAndQuit = [&window, &parser, &screenshotOption, &statsOption,
@@ -430,8 +461,9 @@ int main(int argc, char* argv[]) {
 
   // 安全兜底：避免加载失败导致进程悬挂
   if (parser.isSet(screenshotOption) || parser.isSet(exportOption) ||
-      parser.isSet(diagnosticPackageOption)) {
-    QTimer::singleShot(30000, qApp, &QApplication::quit);
+      parser.isSet(diagnosticPackageOption) ||
+      parser.isSet(turntableOption) || parser.isSet(viewShotsOption)) {
+    QTimer::singleShot(60000, qApp, &QApplication::quit);
   }
 
   const int surface = parser.value(surfaceOption).toInt();

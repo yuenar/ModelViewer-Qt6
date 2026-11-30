@@ -98,6 +98,12 @@ void Camera::zoom(float delta) {
     }
 }
 
+void Camera::orbitDegrees(float degrees) {
+    const QQuaternion delta =
+        QQuaternion::fromAxisAndAngle(QVector3D(0, 1, 0), degrees);
+    m_eye = m_pivot + delta.rotatedVector(m_eye - m_pivot);
+}
+
 void Camera::fitToView(const BoundingBox& bbox) {
     if (bbox.isEmpty()) {
         return;

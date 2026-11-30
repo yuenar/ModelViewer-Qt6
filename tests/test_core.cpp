@@ -17,8 +17,13 @@
 
 #include <QtTest>
 
+#include <QDataStream>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -32,6 +37,7 @@
 
 #include "../src/core/CpuMesh.h"
 #include "../src/core/Log.h"
+#include "../src/core/Material.h"
 #include "../src/core/TriangleBvh.h"
 #include "../src/loader/ModelExporter.h"
 #include "../src/loader/ModelLoader.h"
@@ -142,6 +148,7 @@ class CoreTests : public QObject {
   void cameraFitOrthographicContainsBox();
   void triangleBvhMatchesBruteForce();
   void exportObjAndStlAreParseable();
+  void exportGlbIsParseable();
 };
 
 void CoreTests::loggingWritesFile() {
@@ -390,6 +397,91 @@ void CoreTests::exportObjAndStlAreParseable() {
   const int stlFaces = countImportedFaces(stlPath, &error);
   QVERIFY2(stlFaces >= 0, qPrintable(error));
   QCOMPARE(stlFaces, 24);
+}
+
+void CoreTests::exportGlbIsParseable() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString path = dir.filePath("scene.glb");
+
+  ModelExporter::GltfScene scene;
+  scene.meshes = {makeCube("CubeA"), makeCube("CubeB")};
+
+  Material materialA;
+  materialA.diffuse = QVector3D(0.8f, 0.2f, 0.2f);
+  materialA.metallic = 0.3f;
+  materialA.roughness = 0.4f;
+  materialA.alphaMode = 2;
+  materialA.opacity = 0.5f;
+  QImage texture(4, 4, QImage::Format_RGB32);
+  texture.fill(Qt::red);
+  scene.meshes[0].diffuseTexture = texture;
+  scene.materials = {materialA, Material()};
+  scene.meshTransforms = {QMatrix4x4(), QMatrix4x4()};
+
+  ModelExporter::GltfNode root;
+  root.name = "Root";
+  root.meshes = {0, 1};
+  scene.nodes = {root};
+
+  QString error;
+  QVERIFY2(ModelExporter::exportGLB(scene, path, &error), qPrintable(error));
+
+  QFile file(path);
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  const QByteArray data = file.readAll();
+  file.close();
+  QVERIFY(data.size() > 20);
+
+  QDataStream stream(data);
+  stream.setByteOrder(QDataStream::LittleEndian);
+  quint32 magic = 0;
+  quint32 version = 0;
+  quint32 totalLength = 0;
+  stream >> magic >> version >> totalLength;
+  QCOMPARE(magic, 0x46546C67u);
+  QCOMPARE(version, 2u);
+  QCOMPARE(totalLength, quint32(data.size()));
+
+  quint32 jsonLength = 0;
+  quint32 jsonType = 0;
+  stream >> jsonLength >> jsonType;
+  QCOMPARE(jsonType, 0x4E4F534Au);
+  const QByteArray json = data.mid(20, int(jsonLength));
+  QJsonParseError parseError;
+  const QJsonDocument document = QJsonDocument::fromJson(json, &parseError);
+  QVERIFY2(parseError.error == QJsonParseError::NoError,
+           qPrintable(parseError.errorString()));
+
+  const QJsonObject rootObject = document.object();
+  QCOMPARE(rootObject.value("asset").toObject().value("version").toString(),
+           QString("2.0"));
+  QCOMPARE(rootObject.value("meshes").toArray().size(), 2);
+  QCOMPARE(rootObject.value("materials").toArray().size(), 2);
+  QVERIFY(rootObject.value("images").toArray().size() >= 1);
+  QCOMPARE(rootObject.value("materials")
+               .toArray()
+               .at(0)
+               .toObject()
+               .value("alphaMode")
+               .toString(),
+           QString("BLEND"));
+  const QJsonArray nodes = rootObject.value("nodes").toArray();
+  QVERIFY(nodes.size() >= 3);
+  // 根节点必须通过 children 引用到子节点，否则网格不可达
+  QVERIFY(nodes.at(0).toObject().value("children").toArray().contains(1));
+
+  // 用 assimp 的 glTF2 导入器验证 GLB 容器与网格可解析
+  Assimp::Importer importer;
+  const aiScene* imported =
+      importer.ReadFile(path.toStdString(), aiProcess_Triangulate);
+  QVERIFY2(imported != nullptr, importer.GetErrorString());
+  QCOMPARE(int(imported->mNumMeshes), 2);
+  int faces = 0;
+  for (unsigned int i = 0; i < imported->mNumMeshes; ++i) {
+    faces += int(imported->mMeshes[i]->mNumFaces);
+  }
+  QCOMPARE(faces, 24);
 }
 
 QTEST_GUILESS_MAIN(CoreTests)

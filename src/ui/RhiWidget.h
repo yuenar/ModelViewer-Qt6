@@ -104,6 +104,8 @@ class RhiWidget : public QRhiWidget {
   float environmentRotationDegrees() const { return m_envRotationDeg; }
   void fitToView();
   void applyViewPreset(int preset);
+  /// @brief 绕目标点与 Y 轴旋转相机（转盘导出）
+  void orbitCamera(float degrees);
 
   void applyMaterialPreset(const QString& name);
 

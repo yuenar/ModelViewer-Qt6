@@ -120,6 +120,12 @@ class MainWindow : public QMainWindow {
   void openModel(const QString& path);
   void setRenderMode(int mode);
   bool saveScreenshotTo(const QString& path);
+  /// @brief 导出转盘序列（frames 张 PNG，绕 Y 轴均匀旋转）
+  bool exportTurntable(const QString& dir, int frames,
+                       QString* errorMessage = nullptr);
+  /// @brief 导出前/侧/顶/等轴测四张视图截图
+  bool exportViewScreenshots(const QString& dir,
+                             QString* errorMessage = nullptr);
   /// @brief 导出当前视口的性能诊断报告
   bool saveDiagnosticsReport(const QString& path);
   /// @brief 导出诊断包（日志 + 环境快照 + 场景描述，压缩为 zip）

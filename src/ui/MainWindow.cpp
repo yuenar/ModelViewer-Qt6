@@ -68,7 +68,9 @@
 #include <QStringList>
 #include <QStyle>
 #include <QTabWidget>
+#include <QThread>
 #include <QTimer>
+#include <QEventLoop>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QUndoCommand>
@@ -1084,6 +1086,45 @@ void MainWindow::setupMenus() {
     QAction* exportAction = fileMenu->addAction(tr("Save &As / Export..."));
     exportAction->setShortcut(QKeySequence::SaveAs);
     connect(exportAction, &QAction::triggered, this, &MainWindow::onExportModel);
+
+    QAction* turntableAction = fileMenu->addAction(tr("Export &Turntable..."));
+    connect(turntableAction, &QAction::triggered, this, [this]() {
+        const QString dir = QFileDialog::getExistingDirectory(
+            this, "Export Turntable", QString());
+        if (dir.isEmpty()) {
+            return;
+        }
+        bool ok = false;
+        const int frames = QInputDialog::getInt(
+            this, "Export Turntable", "Frames:", 60, 4, 360, 1, &ok);
+        if (!ok) {
+            return;
+        }
+        QString error;
+        if (exportTurntable(dir, frames, &error)) {
+            statusBar()->showMessage(
+                QString("Turntable exported: %1").arg(dir), 3000);
+        } else {
+            QMessageBox::warning(this, "Export Turntable", error);
+        }
+    });
+
+    QAction* viewShotsAction =
+        fileMenu->addAction(tr("Export &View Screenshots..."));
+    connect(viewShotsAction, &QAction::triggered, this, [this]() {
+        const QString dir = QFileDialog::getExistingDirectory(
+            this, "Export View Screenshots", QString());
+        if (dir.isEmpty()) {
+            return;
+        }
+        QString error;
+        if (exportViewScreenshots(dir, &error)) {
+            statusBar()->showMessage(
+                QString("View screenshots exported: %1").arg(dir), 3000);
+        } else {
+            QMessageBox::warning(this, "Export View Screenshots", error);
+        }
+    });
 
     fileMenu->addSeparator();
     QAction* openProjectAction = fileMenu->addAction(tr("Open &Project..."));
@@ -5142,13 +5183,42 @@ bool MainWindow::exportMeshesTo(const QString& path, QString* errorMessage) {
     if (suffix == "stl") {
         return ModelExporter::exportSTL(meshes, path, errorMessage);
     }
+    if (suffix == "glb" || suffix == "gltf") {
+        ModelExporter::GltfScene scene;
+        scene.meshes = meshes;
+        for (int i = 0; i < meshes.size(); ++i) {
+            const QString name = m_rhiWidget->meshName(i);
+            if (!name.isEmpty()) {
+                scene.meshes[i].name = name;
+            }
+            scene.materials.append(m_rhiWidget->meshMaterial(i));
+            scene.meshTransforms.append(m_rhiWidget->meshTransform(i));
+        }
+        for (int node = 0; node < m_rhiWidget->sceneNodeCount(); ++node) {
+            ModelExporter::GltfNode gltfNode;
+            gltfNode.name = m_rhiWidget->sceneNodeName(node);
+            gltfNode.parent = m_rhiWidget->sceneNodeParent(node);
+            gltfNode.localTransform = m_rhiWidget->sceneNodeTransform(node);
+            gltfNode.meshes = m_rhiWidget->sceneNodeDirectMeshes(node);
+            scene.nodes.append(gltfNode);
+        }
+        if (scene.nodes.isEmpty()) {
+            for (int i = 0; i < scene.meshes.size(); ++i) {
+                ModelExporter::GltfNode gltfNode;
+                gltfNode.name = scene.meshes[i].name;
+                gltfNode.meshes = {i};
+                scene.nodes.append(gltfNode);
+            }
+        }
+        return ModelExporter::exportGLB(scene, path, errorMessage);
+    }
     return ModelExporter::exportOBJ(meshes, path, errorMessage);
 }
 
 void MainWindow::onExportModel() {
     QString path = QFileDialog::getSaveFileName(
         this, "Export Model", m_currentFilePath,
-        "Wavefront OBJ (*.obj);;STL (*.stl)");
+        "glTF Binary (*.glb);;Wavefront OBJ (*.obj);;STL (*.stl)");
     if (path.isEmpty()) {
         return;
     }
@@ -5167,7 +5237,9 @@ void MainWindow::onExportModel() {
 
 void MainWindow::onSaveModel() {
     const QString suffix = QFileInfo(m_currentFilePath).suffix().toLower();
-    if (!m_currentFilePath.isEmpty() && (suffix == "obj" || suffix == "stl")) {
+    if (!m_currentFilePath.isEmpty() &&
+        (suffix == "obj" || suffix == "stl" || suffix == "glb" ||
+         suffix == "gltf")) {
         QString error;
         if (exportMeshesTo(m_currentFilePath, &error)) {
             statusBar()->showMessage("Saved: " + m_currentFilePath, 3000);
@@ -5288,6 +5360,78 @@ bool MainWindow::saveScreenshotTo(const QString& path) {
     const QString suffix = QFileInfo(path).suffix().toLower();
     const QString format = suffix.isEmpty() ? QString("png") : suffix;
     return m_rhiWidget->saveScreenshotEx(path, format, 95);
+}
+
+bool MainWindow::exportTurntable(const QString& dir, int frames,
+                                 QString* errorMessage) {
+    if (!m_rhiWidget || dir.isEmpty() || frames <= 0) {
+        if (errorMessage) {
+            *errorMessage = "No active view or invalid frame count.";
+        }
+        return false;
+    }
+    QDir outputDir(dir);
+    if (!QDir().mkpath(dir)) {
+        if (errorMessage) {
+            *errorMessage = "Cannot create directory: " + dir;
+        }
+        return false;
+    }
+
+    const float stepDegrees = 360.0f / float(frames);
+    for (int frame = 0; frame < frames; ++frame) {
+        const QString path = outputDir.filePath(
+            QString("frame_%1.png").arg(frame, 3, 10, QChar('0')));
+        if (!m_rhiWidget->saveScreenshotEx(path, "png", 95)) {
+            if (errorMessage) {
+                *errorMessage = "Failed to save " + path;
+            }
+            return false;
+        }
+        m_rhiWidget->orbitCamera(stepDegrees);
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        QThread::msleep(40);
+    }
+    qInfo().noquote() << "Turntable exported:" << dir
+                      << QString("(%1 frames)").arg(frames);
+    return true;
+}
+
+bool MainWindow::exportViewScreenshots(const QString& dir,
+                                       QString* errorMessage) {
+    if (!m_rhiWidget || dir.isEmpty()) {
+        if (errorMessage) {
+            *errorMessage = "No active view.";
+        }
+        return false;
+    }
+    if (!QDir().mkpath(dir)) {
+        if (errorMessage) {
+            *errorMessage = "Cannot create directory: " + dir;
+        }
+        return false;
+    }
+    struct ViewShot {
+        int preset;
+        const char* name;
+    };
+    const ViewShot shots[] = {
+        {0, "front"}, {2, "side"}, {4, "top"}, {6, "iso"}};
+    for (const ViewShot& shot : shots) {
+        m_rhiWidget->applyViewPreset(shot.preset);
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        QThread::msleep(80);
+        const QString path = QDir(dir).filePath(
+            QString("%1.png").arg(QString::fromLatin1(shot.name)));
+        if (!m_rhiWidget->saveScreenshotEx(path, "png", 95)) {
+            if (errorMessage) {
+                *errorMessage = "Failed to save " + path;
+            }
+            return false;
+        }
+    }
+    qInfo().noquote() << "View screenshots exported:" << dir;
+    return true;
 }
 
 bool MainWindow::saveDiagnosticsReport(const QString& path) {

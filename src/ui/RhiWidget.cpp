@@ -2205,6 +2205,12 @@ void RhiWidget::applyViewPreset(int preset) {
     update();
 }
 
+void RhiWidget::orbitCamera(float degrees) {
+    m_camera.orbitDegrees(degrees);
+    recordViewState();
+    update();
+}
+
 void RhiWidget::setProjectionType(ProjectionType type) {
     m_camera.setProjectionType(type);
     emit projectionChanged(isOrthographic());
