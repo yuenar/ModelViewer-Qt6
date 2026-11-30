@@ -185,6 +185,7 @@ int main(int argc, char* argv[]) {
     QStringList args = smokeCase.sceneArgs;
     args << "--screenshot" << renderPath << "--delay" << "1200"
          << "--window-size" << "800x500" << "--hide-panels"
+         << "--language" << "en"
          << "--settings-dir" << settingsDir;
 
     QProcess process;

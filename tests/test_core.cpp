@@ -22,6 +22,7 @@
 #include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTranslator>
 
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
@@ -134,6 +135,7 @@ class CoreTests : public QObject {
 
  private slots:
   void loggingWritesFile();
+  void translationProvidesChinese();
   void modelLoaderReportsCorruptFile();
   void boundingBoxBasics();
   void cameraProjectionRoundTrip();
@@ -154,6 +156,18 @@ void CoreTests::loggingWritesFile() {
   QCOMPARE(lines.filter("unit-test-log-marker").size(), 1);
 
   Log::shutdown();
+}
+
+void CoreTests::translationProvidesChinese() {
+  QTranslator translator;
+  QVERIFY2(translator.load(QString::fromUtf8(MODELVIEWER_QM_PATH)),
+           qPrintable(QString("cannot load %1").arg(MODELVIEWER_QM_PATH)));
+  QCOMPARE(translator.translate("MainWindow", "&File"),
+           QString::fromUtf8("文件(&F)"));
+  QCOMPARE(translator.translate("PreferencesDialog", "Preferences"),
+           QString::fromUtf8("偏好设置"));
+  QCOMPARE(translator.translate("MainWindow", "&Wireframe"),
+           QString::fromUtf8("线框(&W)"));
 }
 
 void CoreTests::modelLoaderReportsCorruptFile() {

@@ -111,6 +111,8 @@ class MainWindow : public QMainWindow {
     int measureUnit = 2;
     int gizmoMode = 0;
     bool gizmoLocal = false;
+    /// @brief 语言：0 跟随系统 / 1 English / 2 简体中文（重启后生效）
+    int language = 0;
   };
   explicit MainWindow(QWidget* parent = nullptr);
   ~MainWindow() override;

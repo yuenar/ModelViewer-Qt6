@@ -282,46 +282,48 @@ class DiagnosticsPanel : public QWidget {
 
 /// @brief 偏好设置对话框：集中管理全局默认值
 class PreferencesDialog : public QDialog {
+  Q_DECLARE_TR_FUNCTIONS(PreferencesDialog)
+
  public:
   PreferencesDialog(const MainWindow::GlobalPreferences& prefs, QWidget* parent,
                     std::function<void()> editMaterial,
                     std::function<void()> editLights)
       : QDialog(parent) {
-    setWindowTitle("Preferences");
+    setWindowTitle(tr("Preferences"));
     resize(430, 660);
 
     auto* layout = new QVBoxLayout(this);
 
-    auto* renderGroup = new QGroupBox("Rendering", this);
+    auto* renderGroup = new QGroupBox(tr("Rendering"), this);
     auto* renderForm = new QFormLayout(renderGroup);
     m_renderMode = new QComboBox(renderGroup);
     m_renderMode->addItems(
-        {"Phong", "Wireframe", "Vertex Normals", "Face Normals",
-         "Vertex Normals Visualization", "Flat Shading", "PBR",
-         "Shadow Mapping", "Skybox", "Selection", "Clipping Plane",
-         "Split Screen"});
-    renderForm->addRow("Render mode", m_renderMode);
+        {tr("Phong"), tr("Wireframe"), tr("Vertex Normals"),
+         tr("Face Normals"), tr("Vertex Normals Visualization"),
+         tr("Flat Shading"), tr("PBR"), tr("Shadow Mapping"), tr("Skybox"),
+         tr("Selection"), tr("Clipping Plane"), tr("Split Screen")});
+    renderForm->addRow(tr("Render mode"), m_renderMode);
     m_displayStyle = new QComboBox(renderGroup);
     m_displayStyle->addItems(
-        {"Shaded", "Wireframe", "Wire-Shaded", "Realistic"});
-    renderForm->addRow("Display style", m_displayStyle);
+        {tr("Shaded"), tr("Wireframe"), tr("Wire-Shaded"), tr("Realistic")});
+    renderForm->addRow(tr("Display style"), m_displayStyle);
     m_msaa = new QComboBox(renderGroup);
-    m_msaa->addItem("Off (1)", 1);
+    m_msaa->addItem(tr("Off (1)"), 1);
     m_msaa->addItem("2x", 2);
     m_msaa->addItem("4x", 4);
     m_msaa->addItem("8x", 8);
-    renderForm->addRow("MSAA", m_msaa);
+    renderForm->addRow(tr("MSAA"), m_msaa);
     m_exposure = new QDoubleSpinBox(renderGroup);
     m_exposure->setRange(0.05, 8.0);
     m_exposure->setSingleStep(0.05);
     m_exposure->setDecimals(2);
-    renderForm->addRow("Exposure", m_exposure);
-    m_fxaa = new QCheckBox("FXAA", renderGroup);
-    m_ao = new QCheckBox("Depth AO", renderGroup);
-    m_bloom = new QCheckBox("Bloom", renderGroup);
-    m_vignette = new QCheckBox("Vignette", renderGroup);
-    m_outline = new QCheckBox("Depth Outline", renderGroup);
-    m_tonemap = new QCheckBox("Tone Mapping (ACES)", renderGroup);
+    renderForm->addRow(tr("Exposure"), m_exposure);
+    m_fxaa = new QCheckBox(tr("FXAA"), renderGroup);
+    m_ao = new QCheckBox(tr("Depth AO"), renderGroup);
+    m_bloom = new QCheckBox(tr("Bloom"), renderGroup);
+    m_vignette = new QCheckBox(tr("Vignette"), renderGroup);
+    m_outline = new QCheckBox(tr("Depth Outline"), renderGroup);
+    m_tonemap = new QCheckBox(tr("Tone Mapping (ACES)"), renderGroup);
     renderForm->addRow(m_fxaa);
     renderForm->addRow(m_ao);
     renderForm->addRow(m_bloom);
@@ -330,19 +332,19 @@ class PreferencesDialog : public QDialog {
     renderForm->addRow(m_tonemap);
     layout->addWidget(renderGroup);
 
-    auto* sceneGroup = new QGroupBox("Scene", this);
+    auto* sceneGroup = new QGroupBox(tr("Scene"), this);
     auto* sceneForm = new QFormLayout(sceneGroup);
-    m_axis = new QCheckBox("Show axis", sceneGroup);
-    m_grid = new QCheckBox("Show ground grid", sceneGroup);
+    m_axis = new QCheckBox(tr("Show axis"), sceneGroup);
+    m_grid = new QCheckBox(tr("Show ground grid"), sceneGroup);
     sceneForm->addRow(m_axis);
     sceneForm->addRow(m_grid);
     m_bgTopButton = new QPushButton(sceneGroup);
     m_bgBottomButton = new QPushButton(sceneGroup);
-    sceneForm->addRow("Background top", m_bgTopButton);
-    sceneForm->addRow("Background bottom", m_bgBottomButton);
+    sceneForm->addRow(tr("Background top"), m_bgTopButton);
+    sceneForm->addRow(tr("Background bottom"), m_bgBottomButton);
     connect(m_bgTopButton, &QPushButton::clicked, this, [this]() {
       const QColor color =
-          QColorDialog::getColor(m_bgTopColor, this, "Background Top");
+          QColorDialog::getColor(m_bgTopColor, this, tr("Background Top"));
       if (color.isValid()) {
         m_bgTopColor = color;
         updateColorButton(m_bgTopButton, color);
@@ -350,7 +352,7 @@ class PreferencesDialog : public QDialog {
     });
     connect(m_bgBottomButton, &QPushButton::clicked, this, [this]() {
       const QColor color =
-          QColorDialog::getColor(m_bgBottomColor, this, "Background Bottom");
+          QColorDialog::getColor(m_bgBottomColor, this, tr("Background Bottom"));
       if (color.isValid()) {
         m_bgBottomColor = color;
         updateColorButton(m_bgBottomButton, color);
@@ -358,21 +360,27 @@ class PreferencesDialog : public QDialog {
     });
     layout->addWidget(sceneGroup);
 
-    auto* interactGroup = new QGroupBox("Interaction", this);
+    auto* interactGroup = new QGroupBox(tr("Interaction"), this);
     auto* interactForm = new QFormLayout(interactGroup);
     m_unit = new QComboBox(interactGroup);
-    m_unit->addItems({"Millimeters", "Centimeters", "Meters", "Inches"});
-    interactForm->addRow("Measurement unit", m_unit);
+    m_unit->addItems(
+        {tr("Millimeters"), tr("Centimeters"), tr("Meters"), tr("Inches")});
+    interactForm->addRow(tr("Measurement unit"), m_unit);
     m_gizmoMode = new QComboBox(interactGroup);
-    m_gizmoMode->addItems({"Move", "Rotate", "Scale"});
-    interactForm->addRow("Gizmo mode", m_gizmoMode);
-    m_gizmoLocal = new QCheckBox("Local axes", interactGroup);
+    m_gizmoMode->addItems({tr("Move"), tr("Rotate"), tr("Scale")});
+    interactForm->addRow(tr("Gizmo mode"), m_gizmoMode);
+    m_gizmoLocal = new QCheckBox(tr("Local axes"), interactGroup);
     interactForm->addRow(m_gizmoLocal);
+    m_language = new QComboBox(interactGroup);
+    m_language->addItem(tr("System default"), 0);
+    m_language->addItem(tr("English"), 1);
+    m_language->addItem(tr("简体中文"), 2);
+    interactForm->addRow(tr("Language"), m_language);
     layout->addWidget(interactGroup);
 
     auto* materialRow = new QHBoxLayout();
-    auto* materialButton = new QPushButton("Edit Material...", this);
-    auto* lightButton = new QPushButton("Edit Lights...", this);
+    auto* materialButton = new QPushButton(tr("Edit Material..."), this);
+    auto* lightButton = new QPushButton(tr("Edit Lights..."), this);
     materialRow->addWidget(materialButton);
     materialRow->addWidget(lightButton);
     materialRow->addStretch();
@@ -385,7 +393,7 @@ class PreferencesDialog : public QDialog {
     layout->addStretch();
 
     auto* bottomRow = new QHBoxLayout();
-    auto* resetButton = new QPushButton("Reset Defaults", this);
+    auto* resetButton = new QPushButton(tr("Reset Defaults"), this);
     bottomRow->addWidget(resetButton);
     bottomRow->addStretch();
     auto* buttons = new QDialogButtonBox(
@@ -424,6 +432,8 @@ class PreferencesDialog : public QDialog {
     m_unit->setCurrentIndex(qBound(0, prefs.measureUnit, 3));
     m_gizmoMode->setCurrentIndex(qBound(0, prefs.gizmoMode, 2));
     m_gizmoLocal->setChecked(prefs.gizmoLocal);
+    const int languageIndex = m_language->findData(prefs.language);
+    m_language->setCurrentIndex(languageIndex >= 0 ? languageIndex : 0);
   }
 
   MainWindow::GlobalPreferences preferences() const {
@@ -449,6 +459,7 @@ class PreferencesDialog : public QDialog {
     prefs.measureUnit = m_unit->currentIndex();
     prefs.gizmoMode = m_gizmoMode->currentIndex();
     prefs.gizmoLocal = m_gizmoLocal->isChecked();
+    prefs.language = m_language->currentData().toInt();
     return prefs;
   }
 
@@ -480,6 +491,7 @@ class PreferencesDialog : public QDialog {
   QComboBox* m_unit = nullptr;
   QComboBox* m_gizmoMode = nullptr;
   QCheckBox* m_gizmoLocal = nullptr;
+  QComboBox* m_language = nullptr;
 };
 
 namespace {
@@ -1038,25 +1050,26 @@ void MainWindow::syncUiToCurrentDocument() {
 
 void MainWindow::setupMenus() {
     // ── File ────────────────────────────────────────────────
-    QMenu* fileMenu = menuBar()->addMenu("&File");
-    m_openAction = fileMenu->addAction("&Open Model...");
+    QMenu* fileMenu = menuBar()->addMenu(tr("&File"));
+    m_openAction = fileMenu->addAction(tr("&Open Model..."));
     m_openAction->setShortcut(QKeySequence::Open);
     connect(m_openAction, &QAction::triggered, this, &MainWindow::onOpenFile);
 
-    QAction* newTabAction = fileMenu->addAction("New &Tab");
+    QAction* newTabAction = fileMenu->addAction(tr("New &Tab"));
     newTabAction->setShortcut(QKeySequence("Ctrl+T"));
     connect(newTabAction, &QAction::triggered, this, [this]() {
         createDocument("Untitled");
     });
 
-    QAction* closeTabAction = fileMenu->addAction("&Close Tab");
+    QAction* closeTabAction = fileMenu->addAction(tr("&Close Tab"));
     closeTabAction->setShortcut(QKeySequence("Ctrl+W"));
     connect(closeTabAction, &QAction::triggered, this, [this]() {
         closeDocument(m_currentDoc);
     });
 
-    QMenu* surfaceMenu = fileMenu->addMenu("New &Parametric Surface");
-    const QStringList surfaceNames = {"Plane", "Sphere", "Torus", "Cylinder", "Cone"};
+    QMenu* surfaceMenu = fileMenu->addMenu(tr("New &Parametric Surface"));
+    const QStringList surfaceNames = {tr("Plane"), tr("Sphere"), tr("Torus"),
+                                      tr("Cylinder"), tr("Cone")};
     for (int i = 0; i < surfaceNames.size(); ++i) {
         QAction* action = surfaceMenu->addAction(surfaceNames[i]);
         connect(action, &QAction::triggered, this, [this, i]() { onNewSurface(i); });
@@ -1064,16 +1077,16 @@ void MainWindow::setupMenus() {
 
     fileMenu->addSeparator();
 
-    QAction* saveAction = fileMenu->addAction("&Save");
+    QAction* saveAction = fileMenu->addAction(tr("&Save"));
     saveAction->setShortcut(QKeySequence::Save);
     connect(saveAction, &QAction::triggered, this, &MainWindow::onSaveModel);
 
-    QAction* exportAction = fileMenu->addAction("Save &As / Export...");
+    QAction* exportAction = fileMenu->addAction(tr("Save &As / Export..."));
     exportAction->setShortcut(QKeySequence::SaveAs);
     connect(exportAction, &QAction::triggered, this, &MainWindow::onExportModel);
 
     fileMenu->addSeparator();
-    QAction* openProjectAction = fileMenu->addAction("Open &Project...");
+    QAction* openProjectAction = fileMenu->addAction(tr("Open &Project..."));
     openProjectAction->setShortcut(QKeySequence("Ctrl+Shift+O"));
     connect(openProjectAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
@@ -1084,38 +1097,38 @@ void MainWindow::setupMenus() {
                                  QString("Failed to open project:\n%1").arg(path));
         }
     });
-    QAction* saveProjectAction = fileMenu->addAction("Save Pro&ject");
+    QAction* saveProjectAction = fileMenu->addAction(tr("Save Pro&ject"));
     saveProjectAction->setShortcut(QKeySequence("Ctrl+Shift+S"));
     connect(saveProjectAction, &QAction::triggered, this,
             [this]() { saveProjectInternal(false, false); });
-    QAction* saveProjectAsAction = fileMenu->addAction("Save Project &As...");
+    QAction* saveProjectAsAction = fileMenu->addAction(tr("Save Project &As..."));
     connect(saveProjectAsAction, &QAction::triggered, this,
             [this]() { saveProjectInternal(true, false); });
     QAction* packProjectAction =
-        fileMenu->addAction("Save Project with &Assets...");
+        fileMenu->addAction(tr("Save Project with &Assets..."));
     connect(packProjectAction, &QAction::triggered, this,
             [this]() { saveProjectInternal(true, true); });
 
-    m_recentMenu = fileMenu->addMenu("Recent &Files");
+    m_recentMenu = fileMenu->addMenu(tr("Recent &Files"));
     QSettings settings;
     m_recentFiles = settings.value("recentFiles").toStringList();
     m_pinnedFiles = settings.value("pinnedFiles").toStringList();
     updateRecentMenu();
 
     fileMenu->addSeparator();
-    QAction* exitAction = fileMenu->addAction("E&xit");
+    QAction* exitAction = fileMenu->addAction(tr("E&xit"));
     exitAction->setShortcut(QKeySequence::Quit);
     connect(exitAction, &QAction::triggered, this, &QWidget::close);
 
     // ── Edit ────────────────────────────────────────────────
-    QMenu* editMenu = menuBar()->addMenu("&Edit");
-    QAction* undoAction = editMenu->addAction("&Undo");
+    QMenu* editMenu = menuBar()->addMenu(tr("&Edit"));
+    QAction* undoAction = editMenu->addAction(tr("&Undo"));
     undoAction->setShortcut(QKeySequence::Undo);
     connect(undoAction, &QAction::triggered, this, [this]() { m_undoStack->undo(); });
-    QAction* redoAction = editMenu->addAction("&Redo");
+    QAction* redoAction = editMenu->addAction(tr("&Redo"));
     redoAction->setShortcut(QKeySequence::Redo);
     connect(redoAction, &QAction::triggered, this, [this]() { m_undoStack->redo(); });
-    QAction* undoInfoAction = editMenu->addAction("Undo &History...");
+    QAction* undoInfoAction = editMenu->addAction(tr("Undo &History..."));
     connect(undoInfoAction, &QAction::triggered, this, [this]() {
         QMessageBox::information(
             this, "Undo History",
@@ -1128,25 +1141,25 @@ void MainWindow::setupMenus() {
     });
 
     editMenu->addSeparator();
-    QAction* duplicateAction = editMenu->addAction("&Duplicate Object");
+    QAction* duplicateAction = editMenu->addAction(tr("&Duplicate Object"));
     duplicateAction->setShortcut(QKeySequence("Ctrl+D"));
     connect(duplicateAction, &QAction::triggered, this,
             &MainWindow::onDuplicateObject);
-    QAction* renameAction = editMenu->addAction("&Rename Object...");
+    QAction* renameAction = editMenu->addAction(tr("&Rename Object..."));
     renameAction->setShortcut(QKeySequence("F2"));
     connect(renameAction, &QAction::triggered, this, &MainWindow::onRenameObject);
-    QAction* deleteAction = editMenu->addAction("De&lete Object");
+    QAction* deleteAction = editMenu->addAction(tr("De&lete Object"));
     deleteAction->setShortcut(QKeySequence::Delete);
     connect(deleteAction, &QAction::triggered, this, &MainWindow::onDeleteObject);
 
     // ── View ────────────────────────────────────────────────
-    QMenu* viewMenu = menuBar()->addMenu("&View");
+    QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
 
-    QAction* fitAction = viewMenu->addAction("&Fit to View");
+    QAction* fitAction = viewMenu->addAction(tr("&Fit to View"));
     fitAction->setShortcut(QKeySequence("F"));
     connect(fitAction, &QAction::triggered, this, &MainWindow::onFitView);
 
-    QAction* resetAction = viewMenu->addAction("&Reset View");
+    QAction* resetAction = viewMenu->addAction(tr("&Reset View"));
     resetAction->setShortcut(QKeySequence("Space"));
     connect(resetAction, &QAction::triggered, this, &MainWindow::onResetView);
 
@@ -1159,22 +1172,22 @@ void MainWindow::setupMenus() {
         const char* text;
         int mode;
     } modeDefs[] = {
-        {"&Phong Shading", 0},
-        {"&Wireframe", 1},
-        {"&Vertex Normals", 2},
-        {"&Face Normals", 3},
-        {"Vertex Normals &Visualization", 4},
-        {"F&lat Shading", 5},
-        {"&PBR Rendering", 6},
-        {"&Shadow Mapping", 7},
-        {"S&kybox", 8},
-        {"Se&lection Mode", 9},
-        {"&Clipping Plane", 10},
-        {"S&plit Screen", 11},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Phong Shading"), 0},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Wireframe"), 1},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Vertex Normals"), 2},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Face Normals"), 3},
+        {QT_TRANSLATE_NOOP("MainWindow", "Vertex Normals &Visualization"), 4},
+        {QT_TRANSLATE_NOOP("MainWindow", "F&lat Shading"), 5},
+        {QT_TRANSLATE_NOOP("MainWindow", "&PBR Rendering"), 6},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Shadow Mapping"), 7},
+        {QT_TRANSLATE_NOOP("MainWindow", "S&kybox"), 8},
+        {QT_TRANSLATE_NOOP("MainWindow", "Se&lection Mode"), 9},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Clipping Plane"), 10},
+        {QT_TRANSLATE_NOOP("MainWindow", "S&plit Screen"), 11},
     };
 
     for (const auto& def : modeDefs) {
-        QAction* action = viewMenu->addAction(QString::fromLatin1(def.text));
+        QAction* action = viewMenu->addAction(tr(def.text));
         action->setCheckable(true);
         action->setData(def.mode);
         m_modeGroup->addAction(action);
@@ -1187,12 +1200,17 @@ void MainWindow::setupMenus() {
 
     viewMenu->addSeparator();
 
-    QMenu* displayMenu = viewMenu->addMenu("&Display Style");
+    QMenu* displayMenu = viewMenu->addMenu(tr("&Display Style"));
     m_displayGroup = new QActionGroup(this);
     m_displayGroup->setExclusive(true);
-    const char* styleNames[] = {"&Shaded", "&Wireframe", "Wire-&Shaded", "&Realistic"};
+    const char* styleNames[] = {
+        QT_TRANSLATE_NOOP("MainWindow", "&Shaded"),
+        QT_TRANSLATE_NOOP("MainWindow", "&Wireframe"),
+        QT_TRANSLATE_NOOP("MainWindow", "Wire-&Shaded"),
+        QT_TRANSLATE_NOOP("MainWindow", "&Realistic"),
+    };
     for (int i = 0; i < 4; ++i) {
-        QAction* action = displayMenu->addAction(QString::fromLatin1(styleNames[i]));
+        QAction* action = displayMenu->addAction(tr(styleNames[i]));
         action->setCheckable(true);
         action->setData(i);
         m_displayGroup->addAction(action);
@@ -1204,29 +1222,29 @@ void MainWindow::setupMenus() {
         applyDisplayStyle(action->data().toInt());
     });
 
-    m_actionMultiView = viewMenu->addAction("&Multi-View");
+    m_actionMultiView = viewMenu->addAction(tr("&Multi-View"));
     m_actionMultiView->setCheckable(true);
     m_actionMultiView->setShortcut(QKeySequence("M"));
     connect(m_actionMultiView, &QAction::toggled,
             this, &MainWindow::onToggleMultiView);
 
-    m_actionOrtho = viewMenu->addAction("&Orthographic Projection");
+    m_actionOrtho = viewMenu->addAction(tr("&Orthographic Projection"));
     m_actionOrtho->setCheckable(true);
     m_actionOrtho->setShortcut(QKeySequence("P"));
     connect(m_actionOrtho, &QAction::toggled, this, &MainWindow::onToggleProjection);
 
-    m_actionAxis = viewMenu->addAction("Show &Axis");
+    m_actionAxis = viewMenu->addAction(tr("Show &Axis"));
     m_actionAxis->setCheckable(true);
     m_actionAxis->setShortcut(QKeySequence("A"));
     connect(m_actionAxis, &QAction::toggled, this, &MainWindow::onToggleAxis);
 
-    m_actionGrid = viewMenu->addAction("Show &Grid");
+    m_actionGrid = viewMenu->addAction(tr("Show &Grid"));
     m_actionGrid->setCheckable(true);
     m_actionGrid->setShortcut(QKeySequence("G"));
     connect(m_actionGrid, &QAction::toggled, this, &MainWindow::onToggleGrid);
 
     // ── 抗锯齿（MSAA）──────────────────────────────────────
-    QMenu* aaMenu = viewMenu->addMenu("Anti-&Aliasing");
+    QMenu* aaMenu = viewMenu->addMenu(tr("Anti-&Aliasing"));
     auto* aaGroup = new QActionGroup(this);
     m_aaGroup = aaGroup;
     aaGroup->setExclusive(true);
@@ -1234,10 +1252,13 @@ void MainWindow::setupMenus() {
         const char* text;
         int samples;
     } aaDefs[] = {
-        {"&Off", 1}, {"&2x MSAA", 2}, {"&4x MSAA", 4}, {"&8x MSAA", 8},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Off"), 1},
+        {QT_TRANSLATE_NOOP("MainWindow", "&2x MSAA"), 2},
+        {QT_TRANSLATE_NOOP("MainWindow", "&4x MSAA"), 4},
+        {QT_TRANSLATE_NOOP("MainWindow", "&8x MSAA"), 8},
     };
     for (const auto& def : aaDefs) {
-        QAction* action = aaMenu->addAction(QString::fromLatin1(def.text));
+        QAction* action = aaMenu->addAction(tr(def.text));
         action->setCheckable(true);
         action->setData(def.samples);
         aaGroup->addAction(action);
@@ -1250,42 +1271,42 @@ void MainWindow::setupMenus() {
     });
 
     // ── 后处理（FXAA / 深度 AO）────────────────────────────
-    QMenu* postMenu = viewMenu->addMenu("&Post-Processing");
-    m_actionFxaa = postMenu->addAction("&FXAA");
+    QMenu* postMenu = viewMenu->addMenu(tr("&Post-Processing"));
+    m_actionFxaa = postMenu->addAction(tr("&FXAA"));
     m_actionFxaa->setCheckable(true);
     connect(m_actionFxaa, &QAction::toggled, this,
             &MainWindow::setFxaaEnabled);
-    m_actionAo = postMenu->addAction("Depth &AO (SSAO)");
+    m_actionAo = postMenu->addAction(tr("Depth &AO (SSAO)"));
     m_actionAo->setCheckable(true);
     connect(m_actionAo, &QAction::toggled, this, &MainWindow::setAoEnabled);
 
     postMenu->addSeparator();
-    m_actionBloom = postMenu->addAction("&Bloom");
+    m_actionBloom = postMenu->addAction(tr("&Bloom"));
     m_actionBloom->setCheckable(true);
     connect(m_actionBloom, &QAction::toggled, this, [this](bool enabled) {
         m_rhiWidget->setBloomEnabled(enabled);
     });
-    m_actionVignette = postMenu->addAction("&Vignette");
+    m_actionVignette = postMenu->addAction(tr("&Vignette"));
     m_actionVignette->setCheckable(true);
     connect(m_actionVignette, &QAction::toggled, this, [this](bool enabled) {
         m_rhiWidget->setVignetteEnabled(enabled);
     });
-    m_actionOutline = postMenu->addAction("Depth &Outline");
+    m_actionOutline = postMenu->addAction(tr("Depth &Outline"));
     m_actionOutline->setCheckable(true);
     connect(m_actionOutline, &QAction::toggled, this, [this](bool enabled) {
         m_rhiWidget->setOutlineEnabled(enabled);
     });
 
     postMenu->addSeparator();
-    m_actionTonemap = postMenu->addAction("&Tone Mapping (ACES)");
+    m_actionTonemap = postMenu->addAction(tr("&Tone Mapping (ACES)"));
     m_actionTonemap->setCheckable(true);
     m_actionTonemap->setStatusTip(
         "ACES tone mapping with linear-to-sRGB output (disables MSAA)");
     connect(m_actionTonemap, &QAction::toggled, this,
             &MainWindow::setToneMappingEnabled);
 
-    QAction* exposureAction = postMenu->addAction("Tone Mapping E&xposure...");
-    exposureAction->setStatusTip("Adjust the exposure used by tone mapping");
+    QAction* exposureAction = postMenu->addAction(tr("Tone Mapping E&xposure..."));
+    exposureAction->setStatusTip(tr("Adjust the exposure used by tone mapping"));
     connect(exposureAction, &QAction::triggered, this, [this]() {
         bool ok = false;
         const double value = QInputDialog::getDouble(
@@ -1302,25 +1323,25 @@ void MainWindow::setupMenus() {
 
     viewMenu->addSeparator();
 
-    QMenu* presetMenu = viewMenu->addMenu("View &Presets");
+    QMenu* presetMenu = viewMenu->addMenu(tr("View &Presets"));
     const struct {
         const char* text;
         int preset;
         const char* shortcut;
     } presetDefs[] = {
-        {"&Front", 0, "1"},
-        {"&Back", 1, "2"},
-        {"&Left", 2, "3"},
-        {"&Right", 3, "4"},
-        {"&Top", 4, "5"},
-        {"&Bottom", 5, "6"},
-        {"&Isometric", 6, "7"},
-        {"&Dimetric", 7, "8"},
-        {"Tri&metric", 8, "9"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Front"), 0, "1"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Back"), 1, "2"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Left"), 2, "3"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Right"), 3, "4"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Top"), 4, "5"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Bottom"), 5, "6"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Isometric"), 6, "7"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Dimetric"), 7, "8"},
+        {QT_TRANSLATE_NOOP("MainWindow", "Tri&metric"), 8, "9"},
     };
 
     for (const auto& def : presetDefs) {
-        QAction* action = presetMenu->addAction(QString::fromLatin1(def.text));
+        QAction* action = presetMenu->addAction(tr(def.text));
         action->setShortcut(QKeySequence(QString::fromLatin1(def.shortcut)));
         const int preset = def.preset;
         connect(action, &QAction::triggered, this, [this, preset]() {
@@ -1329,15 +1350,15 @@ void MainWindow::setupMenus() {
         });
     }
 
-    QMenu* historyMenu = viewMenu->addMenu("View &History");
-    QAction* backAction = historyMenu->addAction("&Back");
+    QMenu* historyMenu = viewMenu->addMenu(tr("View &History"));
+    QAction* backAction = historyMenu->addAction(tr("Go &Back"));
     backAction->setShortcut(QKeySequence("Alt+Left"));
     connect(backAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->goBack();
         }
     });
-    QAction* forwardAction = historyMenu->addAction("&Forward");
+    QAction* forwardAction = historyMenu->addAction(tr("Go &Forward"));
     forwardAction->setShortcut(QKeySequence("Alt+Right"));
     connect(forwardAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
@@ -1345,7 +1366,7 @@ void MainWindow::setupMenus() {
         }
     });
 
-    QMenu* toolMenu = viewMenu->addMenu("Interaction &Tool");
+    QMenu* toolMenu = viewMenu->addMenu(tr("Interaction &Tool"));
     m_toolGroup = new QActionGroup(this);
     m_toolGroup->setExclusive(true);
     const struct {
@@ -1353,13 +1374,13 @@ void MainWindow::setupMenus() {
         int tool;
         const char* shortcut;
     } toolDefs[] = {
-        {"&Rotate", 0, "R"},
-        {"&Pan", 1, "T"},
-        {"&Zoom", 2, "Z"},
-        {"&Select", 3, "V"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Rotate"), 0, "R"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Pan"), 1, "T"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Zoom"), 2, "Z"},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Select"), 3, "V"},
     };
     for (const auto& def : toolDefs) {
-        QAction* action = toolMenu->addAction(QString::fromLatin1(def.text));
+        QAction* action = toolMenu->addAction(tr(def.text));
         action->setCheckable(true);
         action->setData(def.tool);
         action->setShortcut(QKeySequence(QString::fromLatin1(def.shortcut)));
@@ -1372,11 +1393,11 @@ void MainWindow::setupMenus() {
         setToolMode(action->data().toInt());
     });
 
-    QAction* fullScreenAction = viewMenu->addAction("&Full Screen");
+    QAction* fullScreenAction = viewMenu->addAction(tr("&Full Screen"));
     fullScreenAction->setShortcut(QKeySequence("F11"));
     connect(fullScreenAction, &QAction::triggered, this, &MainWindow::onToggleFullScreen);
 
-    QAction* diagnosticsAction = viewMenu->addAction("&Diagnostics Panel");
+    QAction* diagnosticsAction = viewMenu->addAction(tr("&Diagnostics Panel"));
     diagnosticsAction->setCheckable(true);
     diagnosticsAction->setShortcut(QKeySequence("F12"));
     connect(diagnosticsAction, &QAction::toggled, this, [this](bool on) {
@@ -1402,12 +1423,12 @@ void MainWindow::setupMenus() {
     addToggleShortcut("L", 1);
 
     // ── Tools ───────────────────────────────────────────────
-    QMenu* toolsMenu = menuBar()->addMenu("&Tools");
+    QMenu* toolsMenu = menuBar()->addMenu(tr("&Tools"));
 
-    QAction* materialAction = toolsMenu->addAction("&Material Settings...");
+    QAction* materialAction = toolsMenu->addAction(tr("&Material Settings..."));
     connect(materialAction, &QAction::triggered, this, &MainWindow::onMaterialSettings);
 
-    QMenu* materialPresetMenu = toolsMenu->addMenu("Material &Presets");
+    QMenu* materialPresetMenu = toolsMenu->addMenu(tr("Material &Presets"));
     const QStringList presetNames = {
         "Brass", "Bronze", "Chrome", "Copper", "Emerald", "Gold",
         "Jade", "Obsidian", "Pearl", "Ruby", "Silver", "Turquoise",
@@ -1420,11 +1441,11 @@ void MainWindow::setupMenus() {
         });
     }
 
-    QAction* lightAction = toolsMenu->addAction("&Light Settings...");
+    QAction* lightAction = toolsMenu->addAction(tr("&Light Settings..."));
     connect(lightAction, &QAction::triggered, this, &MainWindow::onLightSettings);
 
     // ── 阴影设置（分辨率 / 柔和度 / 调试视图）──────────────
-    QMenu* shadowMenu = toolsMenu->addMenu("&Shadow");
+    QMenu* shadowMenu = toolsMenu->addMenu(tr("&Shadow"));
     auto* shadowResGroup = new QActionGroup(this);
     shadowResGroup->setExclusive(true);
     const int shadowResolutions[] = {1024, 2048, 4096};
@@ -1450,12 +1471,12 @@ void MainWindow::setupMenus() {
         const char* text;
         float softness;
     } softDefs[] = {
-        {"&Sharp", 0.0f},
-        {"&Soft", 1.0f},
-        {"&Very Soft", 2.0f},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Sharp"), 0.0f},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Soft"), 1.0f},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Very Soft"), 2.0f},
     };
     for (const auto& def : softDefs) {
-        QAction* action = shadowMenu->addAction(QString::fromLatin1(def.text));
+        QAction* action = shadowMenu->addAction(tr(def.text));
         action->setCheckable(true);
         action->setData(def.softness);
         action->setChecked(def.softness == 1.0f);
@@ -1467,19 +1488,19 @@ void MainWindow::setupMenus() {
             });
 
     shadowMenu->addSeparator();
-    QAction* shadowDebugAction = shadowMenu->addAction("Shadow &Debug View");
+    QAction* shadowDebugAction = shadowMenu->addAction(tr("Shadow &Debug View"));
     shadowDebugAction->setCheckable(true);
     connect(shadowDebugAction, &QAction::toggled, this,
             [this](bool enabled) {
                 m_rhiWidget->setShadowDebugView(enabled);
             });
 
-    QAction* bgAction = toolsMenu->addAction("&Background Settings...");
+    QAction* bgAction = toolsMenu->addAction(tr("&Background Settings..."));
     connect(bgAction, &QAction::triggered, this, &MainWindow::onBackgroundSettings);
 
     // ── 环境贴图（HDRI）────────────────────────────────────
-    QMenu* envMenu = toolsMenu->addMenu("&Environment");
-    QAction* loadEnvAction = envMenu->addAction("Load &HDRI...");
+    QMenu* envMenu = toolsMenu->addMenu(tr("&Environment"));
+    QAction* loadEnvAction = envMenu->addAction(tr("Load &HDRI..."));
     connect(loadEnvAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
             this, "Load Environment Map", QString(),
@@ -1500,14 +1521,14 @@ void MainWindow::setupMenus() {
             2000);
         saveEnvironmentSettings();
     });
-    QAction* clearEnvAction = envMenu->addAction("&Clear Environment");
+    QAction* clearEnvAction = envMenu->addAction(tr("&Clear Environment"));
     connect(clearEnvAction, &QAction::triggered, this, [this]() {
         m_rhiWidget->clearEnvironment();
         statusBar()->showMessage("Environment cleared", 2000);
         saveEnvironmentSettings();
     });
     envMenu->addSeparator();
-    QAction* envIntensityAction = envMenu->addAction("&Intensity...");
+    QAction* envIntensityAction = envMenu->addAction(tr("&Intensity..."));
     connect(envIntensityAction, &QAction::triggered, this, [this]() {
         bool ok = false;
         const double value = QInputDialog::getDouble(
@@ -1520,7 +1541,7 @@ void MainWindow::setupMenus() {
                 QString("Environment intensity: %1").arg(value, 0, 'f', 2), 2000);
         }
     });
-    QAction* envRotationAction = envMenu->addAction("&Rotation (degrees)...");
+    QAction* envRotationAction = envMenu->addAction(tr("&Rotation (degrees)..."));
     connect(envRotationAction, &QAction::triggered, this, [this]() {
         bool ok = false;
         const double value = QInputDialog::getDouble(
@@ -1537,29 +1558,29 @@ void MainWindow::setupMenus() {
 
     toolsMenu->addSeparator();
 
-    QAction* clipAction = toolsMenu->addAction("&Clipping Plane Settings...");
+    QAction* clipAction = toolsMenu->addAction(tr("&Clipping Plane Settings..."));
     connect(clipAction, &QAction::triggered, this, &MainWindow::onClippingSettings);
 
-    QAction* normalAction = toolsMenu->addAction("&Normal Length...");
+    QAction* normalAction = toolsMenu->addAction(tr("&Normal Length..."));
     connect(normalAction, &QAction::triggered, this, &MainWindow::onNormalLengthSettings);
 
     // ── 变换 gizmo ──────────────────────────────────────────
-    QMenu* gizmoMenu = toolsMenu->addMenu("&Gizmo");
-    QAction* moveGizmoAction = gizmoMenu->addAction("&Move");
+    QMenu* gizmoMenu = toolsMenu->addMenu(tr("&Gizmo"));
+    QAction* moveGizmoAction = gizmoMenu->addAction(tr("&Move"));
     moveGizmoAction->setShortcut(QKeySequence("W"));
     connect(moveGizmoAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->setGizmoMode(RhiWidget::GizmoMode::Translate);
         }
     });
-    QAction* rotateGizmoAction = gizmoMenu->addAction("&Rotate");
+    QAction* rotateGizmoAction = gizmoMenu->addAction(tr("&Rotate"));
     rotateGizmoAction->setShortcut(QKeySequence("E"));
     connect(rotateGizmoAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->setGizmoMode(RhiWidget::GizmoMode::Rotate);
         }
     });
-    QAction* scaleGizmoAction = gizmoMenu->addAction("&Scale");
+    QAction* scaleGizmoAction = gizmoMenu->addAction(tr("&Scale"));
     scaleGizmoAction->setShortcut(QKeySequence("R"));
     connect(scaleGizmoAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
@@ -1567,7 +1588,7 @@ void MainWindow::setupMenus() {
         }
     });
     gizmoMenu->addSeparator();
-    QAction* localAxesAction = gizmoMenu->addAction("&Local Axes");
+    QAction* localAxesAction = gizmoMenu->addAction(tr("&Local Axes"));
     localAxesAction->setCheckable(true);
     localAxesAction->setShortcut(QKeySequence("L"));
     connect(localAxesAction, &QAction::toggled, this, [this](bool local) {
@@ -1577,29 +1598,29 @@ void MainWindow::setupMenus() {
     });
 
     // ── 测量与标注 ──────────────────────────────────────────
-    QMenu* measureMenu = toolsMenu->addMenu("&Measure");
-    QAction* distanceAction = measureMenu->addAction("&Distance (2 points)");
+    QMenu* measureMenu = toolsMenu->addMenu(tr("&Measure"));
+    QAction* distanceAction = measureMenu->addAction(tr("&Distance (2 points)"));
     connect(distanceAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->setMeasureMode(1);
             statusBar()->showMessage("Click two points to measure distance", 3000);
         }
     });
-    QAction* angleAction = measureMenu->addAction("&Angle (3 points)");
+    QAction* angleAction = measureMenu->addAction(tr("&Angle (3 points)"));
     connect(angleAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->setMeasureMode(2);
             statusBar()->showMessage("Click three points to measure angle", 3000);
         }
     });
-    QAction* bboxAction = measureMenu->addAction("&Bounding Box Size");
+    QAction* bboxAction = measureMenu->addAction(tr("&Bounding Box Size"));
     connect(bboxAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->addBoundingBoxMeasurement();
             statusBar()->showMessage("Bounding box measured", 2000);
         }
     });
-    QAction* annotationAction = measureMenu->addAction("Add &Annotation...");
+    QAction* annotationAction = measureMenu->addAction(tr("Add &Annotation..."));
     connect(annotationAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->setMeasureMode(3);
@@ -1607,7 +1628,7 @@ void MainWindow::setupMenus() {
         }
     });
     QAction* showAnnotationsAction =
-        measureMenu->addAction("&Show Annotations");
+        measureMenu->addAction(tr("&Show Annotations"));
     showAnnotationsAction->setCheckable(true);
     showAnnotationsAction->setChecked(true);
     connect(showAnnotationsAction, &QAction::toggled, this, [this](bool on) {
@@ -1617,27 +1638,27 @@ void MainWindow::setupMenus() {
     });
     measureMenu->addSeparator();
     QAction* clearMeasurementsAction =
-        measureMenu->addAction("Clear &Measurements");
+        measureMenu->addAction(tr("Clear &Measurements"));
     connect(clearMeasurementsAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->clearMeasurements();
         }
     });
     QAction* clearAnnotationsAction =
-        measureMenu->addAction("Clear A&nnotations");
+        measureMenu->addAction(tr("Clear A&nnotations"));
     connect(clearAnnotationsAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->clearAnnotations();
         }
     });
     QAction* manageMeasurementsAction =
-        measureMenu->addAction("&Manage Annotations / Measurements...");
+        measureMenu->addAction(tr("&Manage Annotations / Measurements..."));
     connect(manageMeasurementsAction, &QAction::triggered, this,
             &MainWindow::onManageMeasurements);
-    QMenu* unitMenu = measureMenu->addMenu("&Units");
+    QMenu* unitMenu = measureMenu->addMenu(tr("&Units"));
     auto* unitGroup = new QActionGroup(this);
-    const QStringList unitNames = {"Millimeters", "Centimeters", "Meters",
-                                   "Inches"};
+    const QStringList unitNames = {tr("Millimeters"), tr("Centimeters"),
+                                   tr("Meters"), tr("Inches")};
     for (int i = 0; i < unitNames.size(); ++i) {
         QAction* unitAction = unitMenu->addAction(unitNames[i]);
         unitAction->setCheckable(true);
@@ -1651,8 +1672,8 @@ void MainWindow::setupMenus() {
     }
 
     // ── 动画 ────────────────────────────────────────────────
-    QMenu* animationMenu = toolsMenu->addMenu("&Animation");
-    QAction* playAction = animationMenu->addAction("&Play / Pause");
+    QMenu* animationMenu = toolsMenu->addMenu(tr("&Animation"));
+    QAction* playAction = animationMenu->addAction(tr("&Play / Pause"));
     playAction->setShortcut(QKeySequence("Ctrl+P"));
     connect(playAction, &QAction::triggered, this, [this]() {
         if (!m_rhiWidget) {
@@ -1670,14 +1691,14 @@ void MainWindow::setupMenus() {
             statusBar()->showMessage("Animation playing", 2000);
         }
     });
-    QAction* stopAction = animationMenu->addAction("&Stop");
+    QAction* stopAction = animationMenu->addAction(tr("&Stop"));
     connect(stopAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->stopAnimation();
         }
     });
     animationMenu->addSeparator();
-    QAction* animInfoAction = animationMenu->addAction("Animation &Info...");
+    QAction* animInfoAction = animationMenu->addAction(tr("Animation &Info..."));
     connect(animInfoAction, &QAction::triggered, this, [this]() {
         if (!m_rhiWidget || m_rhiWidget->animationCount() <= 0) {
             QMessageBox::information(this, "Animation",
@@ -1696,25 +1717,25 @@ void MainWindow::setupMenus() {
 
     toolsMenu->addSeparator();
 
-    QAction* preferencesAction = toolsMenu->addAction("&Preferences...");
+    QAction* preferencesAction = toolsMenu->addAction(tr("&Preferences..."));
     preferencesAction->setShortcut(QKeySequence("Ctrl+,"));
     connect(preferencesAction, &QAction::triggered, this,
             &MainWindow::onPreferences);
 
-    QMenu* logMenu = toolsMenu->addMenu("&Log Level");
+    QMenu* logMenu = toolsMenu->addMenu(tr("&Log Level"));
     auto* logGroup = new QActionGroup(this);
     logGroup->setExclusive(true);
     const struct {
       const char* name;
       Log::Level level;
     } logLevels[] = {
-        {"&Debug", Log::Level::Debug},
-        {"&Info", Log::Level::Info},
-        {"&Warning", Log::Level::Warning},
-        {"&Error", Log::Level::Error},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Debug"), Log::Level::Debug},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Info"), Log::Level::Info},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Warning"), Log::Level::Warning},
+        {QT_TRANSLATE_NOOP("MainWindow", "&Error"), Log::Level::Error},
     };
     for (const auto& def : logLevels) {
-      QAction* action = logMenu->addAction(QString::fromLatin1(def.name));
+      QAction* action = logMenu->addAction(tr(def.name));
       action->setCheckable(true);
       action->setData(int(def.level));
       action->setChecked(Log::level() == def.level);
@@ -1729,18 +1750,18 @@ void MainWindow::setupMenus() {
     });
 
     QAction* diagnosticPackageAction =
-        toolsMenu->addAction("Export Diagnostic &Package...");
+        toolsMenu->addAction(tr("Export Diagnostic &Package..."));
     diagnosticPackageAction->setStatusTip(
-        "Create a zip with logs, environment snapshot and scene description");
+        tr("Create a zip with logs, environment snapshot and scene description"));
     connect(diagnosticPackageAction, &QAction::triggered, this,
             &MainWindow::onExportDiagnosticPackage);
 
-    QAction* associationsAction = toolsMenu->addAction("File &Associations...");
+    QAction* associationsAction = toolsMenu->addAction(tr("File &Associations..."));
     connect(associationsAction, &QAction::triggered, this,
             &MainWindow::onFileAssociations);
 
-    QMenu* collabMenu = toolsMenu->addMenu("&Collaboration");
-    QAction* exportSceneAction = collabMenu->addAction("&Export Scene State...");
+    QMenu* collabMenu = toolsMenu->addMenu(tr("&Collaboration"));
+    QAction* exportSceneAction = collabMenu->addAction(tr("&Export Scene State..."));
     connect(exportSceneAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(
             this, "Export Scene State", "scene_state.json", "JSON (*.json)");
@@ -1752,7 +1773,7 @@ void MainWindow::setupMenus() {
                                    : "Failed to export scene state",
             3000);
     });
-    QAction* importSceneAction = collabMenu->addAction("&Import Scene State...");
+    QAction* importSceneAction = collabMenu->addAction(tr("&Import Scene State..."));
     connect(importSceneAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
             this, "Import Scene State", QString(), "JSON (*.json)");
@@ -1764,32 +1785,32 @@ void MainWindow::setupMenus() {
                                    : "Failed to import scene state",
             3000);
     });
-    QAction* syncAction = collabMenu->addAction("Local &Sync (shared JSON)");
+    QAction* syncAction = collabMenu->addAction(tr("Local &Sync (shared JSON)"));
     syncAction->setCheckable(true);
     connect(syncAction, &QAction::toggled, this,
             &MainWindow::onToggleLocalSync);
 
     collabMenu->addSeparator();
-    QAction* hostAction = collabMenu->addAction("&Host Session...");
+    QAction* hostAction = collabMenu->addAction(tr("&Host Session..."));
     connect(hostAction, &QAction::triggered, this,
             &MainWindow::onHostSession);
-    QAction* joinAction = collabMenu->addAction("&Join Session...");
+    QAction* joinAction = collabMenu->addAction(tr("&Join Session..."));
     connect(joinAction, &QAction::triggered, this,
             &MainWindow::onJoinSession);
-    QAction* disconnectAction = collabMenu->addAction("&Disconnect");
+    QAction* disconnectAction = collabMenu->addAction(tr("&Disconnect"));
     connect(disconnectAction, &QAction::triggered, this,
             &MainWindow::disconnectCollabSession);
 
-    QAction* scriptConsoleAction = toolsMenu->addAction("&Script Console...");
+    QAction* scriptConsoleAction = toolsMenu->addAction(tr("&Script Console..."));
     connect(scriptConsoleAction, &QAction::triggered, this,
             &MainWindow::onScriptConsole);
-    QAction* shaderEditorAction = toolsMenu->addAction("Shader &Editor...");
+    QAction* shaderEditorAction = toolsMenu->addAction(tr("Shader &Editor..."));
     connect(shaderEditorAction, &QAction::triggered, this, [this]() {
         auto* dialog = new ShaderEditor(m_rhiWidget, this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->show();
     });
-    QAction* toolEditorAction = toolsMenu->addAction("Custom &Tool Editor...");
+    QAction* toolEditorAction = toolsMenu->addAction(tr("Custom &Tool Editor..."));
     connect(toolEditorAction, &QAction::triggered, this, [this]() {
         const QString directory =
             QCoreApplication::applicationDirPath() + "/plugins";
@@ -1799,12 +1820,12 @@ void MainWindow::setupMenus() {
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->show();
     });
-    QAction* reloadPluginsAction = toolsMenu->addAction("Reload Script &Plugins");
+    QAction* reloadPluginsAction = toolsMenu->addAction(tr("Reload Script &Plugins"));
     connect(reloadPluginsAction, &QAction::triggered, this, [this]() {
         loadPlugins();
         statusBar()->showMessage("Script plugins reloaded", 3000);
     });
-    QAction* reloadNativeAction = toolsMenu->addAction("Reload &C++ Plugins");
+    QAction* reloadNativeAction = toolsMenu->addAction(tr("Reload &C++ Plugins"));
     connect(reloadNativeAction, &QAction::triggered, this, [this]() {
         loadNativePlugins();
         statusBar()->showMessage("C++ plugins reloaded", 3000);
@@ -1812,16 +1833,16 @@ void MainWindow::setupMenus() {
 
     toolsMenu->addSeparator();
 
-    QAction* screenshotAction = toolsMenu->addAction("&Screenshot...");
+    QAction* screenshotAction = toolsMenu->addAction(tr("&Screenshot..."));
     screenshotAction->setShortcut(QKeySequence("F12"));
     connect(screenshotAction, &QAction::triggered, this, &MainWindow::onScreenshot);
 
-    QAction* modelInfoAction = toolsMenu->addAction("Model &Information...");
+    QAction* modelInfoAction = toolsMenu->addAction(tr("Model &Information..."));
     connect(modelInfoAction, &QAction::triggered, this, &MainWindow::onShowModelInfo);
 
     // ── Help ────────────────────────────────────────────────
-    QMenu* helpMenu = menuBar()->addMenu("&Help");
-    QAction* aboutAction = helpMenu->addAction("&About ModelViewer");
+    QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
+    QAction* aboutAction = helpMenu->addAction(tr("&About ModelViewer"));
     connect(aboutAction, &QAction::triggered, this, [this]() {
         QMessageBox::about(this, "About ModelViewer",
                            "ModelViewer Qt6 RHI\n"
@@ -3222,6 +3243,7 @@ void MainWindow::loadGlobalPreferences() {
     m_prefs.gizmoMode = settings.value("preferences/gizmoMode", 0).toInt();
     m_prefs.gizmoLocal =
         settings.value("preferences/gizmoLocal", false).toBool();
+    m_prefs.language = settings.value("preferences/language", 0).toInt();
 }
 
 MainWindow::GlobalPreferences MainWindow::currentPreferences() const {
@@ -3315,6 +3337,7 @@ void MainWindow::saveGlobalPreferences() {
     settings.setValue("preferences/measureUnit", m_prefs.measureUnit);
     settings.setValue("preferences/gizmoMode", m_prefs.gizmoMode);
     settings.setValue("preferences/gizmoLocal", m_prefs.gizmoLocal);
+    settings.setValue("preferences/language", m_prefs.language);
     settings.sync();
 }
 
@@ -3379,6 +3402,12 @@ void MainWindow::onPreferences() {
     m_prefs = prefs;
     saveGlobalPreferences();
     syncUiToCurrentDocument();
+
+    if (prefs.language != current.language) {
+        QMessageBox::information(
+            this, tr("Language"),
+            tr("The language change takes effect after restarting ModelViewer."));
+    }
 }
 
 void MainWindow::onExportDiagnosticPackage() {

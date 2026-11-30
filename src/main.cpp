@@ -17,7 +17,9 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QDockWidget>
+#include <QLocale>
 #include <QSettings>
+#include <QTranslator>
 #include <QTimer>
 #include <QDebug>
 #include <cstdio>
@@ -114,6 +116,9 @@ int main(int argc, char* argv[]) {
       "Use an isolated INI QSettings directory (for smoke tests).", "dir");
   QCommandLineOption hidePanelsOption(
       "hide-panels", "Hide docks (for deterministic screenshots).");
+  QCommandLineOption languageOption(
+      "language", "UI language: auto, en or zh (overrides preferences).",
+      "lang");
 
   parser.addOption(modelOption);
   parser.addOption(surfaceOption);
@@ -152,6 +157,7 @@ int main(int argc, char* argv[]) {
   parser.addOption(windowSizeOption);
   parser.addOption(settingsDirOption);
   parser.addOption(hidePanelsOption);
+  parser.addOption(languageOption);
   parser.process(app);
 
   // 冒烟测试使用隔离的 INI 配置，避免读取/污染用户真实偏好
@@ -160,6 +166,30 @@ int main(int argc, char* argv[]) {
     QDir().mkpath(settingsDir);
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
+  }
+
+  // 界面语言：命令行 > 偏好；auto 跟随系统。切换后需重启生效。
+  QTranslator translator;
+  QString language = parser.isSet(languageOption)
+                         ? parser.value(languageOption).trimmed().toLower()
+                         : QString();
+  if (language.isEmpty()) {
+    QSettings languageSettings;
+    const int stored = languageSettings.value("preferences/language", 0).toInt();
+    language = stored == 1 ? "en" : (stored == 2 ? "zh" : "auto");
+  }
+  if (language == "auto" || language == "system") {
+    language = QLocale::system().language() == QLocale::Chinese ? "zh" : "en";
+  }
+  if (language.startsWith("zh")) {
+    if (translator.load(":/i18n/modelviewer_zh_CN.qm")) {
+      QApplication::installTranslator(&translator);
+      qInfo() << "UI language: Chinese";
+    } else {
+      qWarning() << "Failed to load Chinese translation resource";
+    }
+  } else {
+    qInfo() << "UI language: English";
   }
 
   MainWindow window;

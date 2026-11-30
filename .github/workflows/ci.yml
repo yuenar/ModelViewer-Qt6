@@ -14,7 +14,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.9.3'
-          modules: 'qtshadertools'
+          modules: 'qtshadertools qttools'
           cache: true
 
       - name: Configure

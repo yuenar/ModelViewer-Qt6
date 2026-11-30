@@ -220,3 +220,19 @@ find_package(OpenMP QUIET)
 if(OpenMP_CXX_FOUND)
     target_link_libraries(ModelViewer PRIVATE OpenMP::OpenMP_CXX)
 endif()
+
+# ── 界面翻译：.ts 由 lupdate 维护，构建时编译为 .qm 嵌入资源 /i18n ──
+# 注意：不使用 qt_add_translations（它会把着色器等相对路径源文件暴露给 IDE，
+# 在根作用域解析失败）；这里手动 lrelease + qrc，行为等价且更稳。
+find_package(Qt6 REQUIRED COMPONENTS LinguistTools)
+qt_add_lrelease(ModelViewer
+    TS_FILES "${CMAKE_SOURCE_DIR}/translations/modelviewer_zh_CN.ts"
+    QM_FILES_OUTPUT_VARIABLE MODELVIEWER_QM_FILES
+)
+if(MODELVIEWER_QM_FILES)
+    qt_add_resources(ModelViewer "translations"
+        PREFIX "/i18n"
+        BASE "${CMAKE_CURRENT_BINARY_DIR}"
+        FILES ${MODELVIEWER_QM_FILES}
+    )
+endif()

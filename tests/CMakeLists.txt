@@ -21,6 +21,11 @@ target_link_libraries(ModelViewerTests PRIVATE
     assimp::assimp
 )
 
+# 校验翻译文件可加载：.qm 由 ModelViewer 目标在构建时生成
+add_dependencies(ModelViewerTests ModelViewer)
+target_compile_definitions(ModelViewerTests PRIVATE
+    MODELVIEWER_QM_PATH="${CMAKE_BINARY_DIR}/src/modelviewer_zh_CN.qm")
+
 # 测试程序使用控制台子系统，保证 CTest / CI 能捕获 QtTest 输出
 set_target_properties(ModelViewerTests PROPERTIES WIN32_EXECUTABLE OFF)
 
