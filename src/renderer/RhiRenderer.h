@@ -246,8 +246,16 @@ class RhiRenderer {
   void setBackgroundColors(const QVector3D& topColor, const QVector3D& botColor);
   void setNormalLength(float length);
   void setClipPlane(const QVector4D& plane);
-  void setSelectedMesh(int index) { m_selectedMesh = index; }
-  int selectedMesh() const { return m_selectedMesh; }
+  void setSelectedMesh(int index) {
+    m_selectedMeshes = index >= 0 ? QVector<int>{index} : QVector<int>();
+  }
+  void setSelectedMeshes(const QVector<int>& indices) {
+    m_selectedMeshes = indices;
+  }
+  int selectedMesh() const {
+    return m_selectedMeshes.isEmpty() ? -1 : m_selectedMeshes.first();
+  }
+  const QVector<int>& selectedMeshes() const { return m_selectedMeshes; }
 
   /// @brief 设置场景漫反射贴图（空图片则使用 1x1 白色回退）
   void setDiffuseTexture(const QImage& image);
@@ -732,7 +740,7 @@ class RhiRenderer {
   DisplayStyle m_displayStyle = DisplayStyle::Shaded;
   bool m_multiView = false;
   bool m_meshesUploaded = false;
-  int m_selectedMesh = -1;
+  QVector<int> m_selectedMeshes;
 
   // ── 剔除 / LOD / 批处理 / 缓冲池 ──────────────────────────
   BufferPool m_bufferPool;             ///< 网格 GPU 缓冲对象池

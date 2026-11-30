@@ -8,6 +8,7 @@
 #include <QWheelEvent>
 #include <QImage>
 #include <QPainter>
+#include <QPen>
 #include <QPixmap>
 #include <QResizeEvent>
 #include <QTimer>
@@ -69,9 +70,18 @@ class HudOverlay : public QWidget {
     y += lineHeight;
 
     const int selected = m_owner->selectedMesh();
-    const QString selectedText = (selected >= 0)
-        ? QString("Selected: %1").arg(m_owner->meshName(selected))
-        : QString("Selected: -");
+    const int selectedCount = m_owner->selectedMeshCount();
+    QString selectedText;
+    if (selected >= 0) {
+        selectedText =
+            selectedCount > 1
+                ? QString("Selected: %1 (+%2)")
+                      .arg(m_owner->meshName(selected))
+                      .arg(selectedCount - 1)
+                : QString("Selected: %1").arg(m_owner->meshName(selected));
+    } else {
+        selectedText = "Selected: -";
+    }
     painter.drawText(area.adjusted(0, y, 0, 0), Qt::AlignLeft | Qt::AlignTop,
                      selectedText);
     y += lineHeight;
@@ -91,6 +101,28 @@ class HudOverlay : public QWidget {
   RhiWidget* m_owner = nullptr;
 };
 
+/// @brief 选择工具下拖拽框选的矩形叠加层
+class RubberBandOverlay : public QWidget {
+ public:
+  explicit RubberBandOverlay(QWidget* owner) : QWidget(owner) {
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setAttribute(Qt::WA_NoSystemBackground);
+    setAttribute(Qt::WA_TranslucentBackground);
+    hide();
+  }
+
+ protected:
+  void paintEvent(QPaintEvent*) override {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.fillRect(rect(), QColor(64, 160, 255, 40));
+    QPen pen(QColor(90, 190, 255, 220));
+    pen.setWidth(1);
+    painter.setPen(pen);
+    painter.drawRect(rect().adjusted(0, 0, -1, -1));
+  }
+};
+
 }  // namespace
 
 RhiWidget::RhiWidget(QWidget* parent)
@@ -101,6 +133,8 @@ RhiWidget::RhiWidget(QWidget* parent)
     m_hud = new HudOverlay(this);
     m_hud->setGeometry(10, 10, 400, 100);
     m_hud->raise();
+
+    m_rubberBand = new RubberBandOverlay(this);
 
     m_animTimer = new QTimer(this);
     m_animTimer->setInterval(16);
@@ -172,7 +206,7 @@ void RhiWidget::initialize(QRhiCommandBuffer* cb) {
         m_renderer->setBackgroundColors(m_bgTopColor, m_bgBotColor);
         m_renderer->setNormalLength(qMax(m_sceneBbox.radius() * 0.15f, 0.05f));
         m_renderer->setClipPlane(m_clipPlane);
-        m_renderer->setSelectedMesh(m_selectedMesh);
+        m_renderer->setSelectedMeshes(m_selectedMeshes);
         m_renderer->setRenderMode(m_renderMode);
         m_renderer->setDisplayStyle(m_displayStyle);
         m_renderer->setMultiView(m_multiView);
@@ -261,7 +295,8 @@ void RhiWidget::setCPUMeshes(const QVector<CpuMesh>& meshes, const QString& labe
     }
     m_meshes.clear();
     m_sceneBbox = BoundingBox();
-    m_selectedMesh = -1;
+    m_selectedMeshes.clear();
+    m_selectionAnchor = -1;
     m_sourceLabel = label;
 
     int index = 0;
@@ -297,10 +332,11 @@ void RhiWidget::setCPUMeshes(const QVector<CpuMesh>& meshes, const QString& labe
         m_renderer->setNormalLength(qMax(m_sceneBbox.radius() * 0.15f, 0.05f));
         m_clipPlane = QVector4D(-1.0f, 0.0f, 0.0f, m_sceneBbox.center().x());
         m_renderer->setClipPlane(m_clipPlane);
-        m_renderer->setSelectedMesh(-1);
+        m_renderer->setSelectedMeshes(m_selectedMeshes);
     }
 
     emit meshesChanged();
+    emit selectionChanged();
     update();
 }
 
@@ -333,11 +369,11 @@ void RhiWidget::setMeshVisible(int index, bool visible) {
         return;
     }
     m_meshes[index]->setVisible(visible);
-    if (!visible && m_selectedMesh == index) {
-        m_selectedMesh = -1;
+    if (!visible && m_selectedMeshes.removeAll(index) > 0) {
         if (m_renderer) {
-            m_renderer->setSelectedMesh(-1);
+            m_renderer->setSelectedMeshes(m_selectedMeshes);
         }
+        emit selectionChanged();
     }
     emit meshesChanged();
     update();
@@ -382,10 +418,12 @@ void RhiWidget::showAllMeshes(bool visible) {
         }
     }
     if (!visible) {
-        m_selectedMesh = -1;
+        m_selectedMeshes.clear();
+        m_selectionAnchor = -1;
         if (m_renderer) {
-            m_renderer->setSelectedMesh(-1);
+            m_renderer->setSelectedMeshes(m_selectedMeshes);
         }
+        emit selectionChanged();
     }
     emit meshesChanged();
     update();
@@ -412,10 +450,17 @@ bool RhiWidget::removeMeshAt(int index) {
     }
     delete mesh;
 
-    if (m_selectedMesh == index) {
-        m_selectedMesh = -1;
-    } else if (m_selectedMesh > index) {
-        --m_selectedMesh;
+    // 选中集合随索引平移：删除项移除，其后索引减一
+    m_selectedMeshes.removeAll(index);
+    for (int& selected : m_selectedMeshes) {
+        if (selected > index) {
+            --selected;
+        }
+    }
+    if (m_selectionAnchor == index) {
+        m_selectionAnchor = -1;
+    } else if (m_selectionAnchor > index) {
+        --m_selectionAnchor;
     }
 
     m_sceneBbox = BoundingBox();
@@ -426,10 +471,11 @@ bool RhiWidget::removeMeshAt(int index) {
     }
 
     if (m_renderer) {
-        m_renderer->setSelectedMesh(m_selectedMesh);
+        m_renderer->setSelectedMeshes(m_selectedMeshes);
         m_renderer->resetMeshUploadFlag();
     }
     emit meshesChanged();
+    emit selectionChanged();
     update();
     return true;
 }
@@ -443,10 +489,21 @@ int RhiWidget::duplicateMeshAt(int index) {
     copy->setName(m_meshes[index]->name() + " Copy");
     m_meshes.insert(index + 1, copy);
 
+    // 插入位置之后的选中索引整体后移
+    for (int& selected : m_selectedMeshes) {
+        if (selected > index) {
+            ++selected;
+        }
+    }
+    if (m_selectionAnchor > index) {
+        ++m_selectionAnchor;
+    }
+
     if (m_renderer) {
         m_renderer->resetMeshUploadFlag();
     }
     emit meshesChanged();
+    emit selectionChanged();
     update();
     return index + 1;
 }
@@ -750,10 +807,48 @@ void RhiWidget::setClippingPlane(const QVector4D& plane) {
 }
 
 void RhiWidget::selectMesh(int index) {
-    m_selectedMesh = index;
-    if (m_renderer) {
-        m_renderer->setSelectedMesh(index);
+    m_selectionAnchor = index;
+    setSelectedMeshes(index >= 0 ? QVector<int>{index} : QVector<int>());
+}
+
+void RhiWidget::setSelectedMeshes(const QVector<int>& indices) {
+    setSelectionInternal(indices);
+    // 外部（对象列表）驱动时同步 Shift 区间锚点
+    m_selectionAnchor = selectedMesh();
+}
+
+void RhiWidget::toggleMeshSelection(int index) {
+    if (index < 0 || index >= m_meshes.size()) {
+        return;
     }
+    QVector<int> selection = m_selectedMeshes;
+    if (selection.contains(index)) {
+        selection.removeAll(index);
+    } else {
+        selection.append(index);
+    }
+    m_selectionAnchor = index;
+    setSelectionInternal(selection);
+}
+
+void RhiWidget::setSelectionInternal(const QVector<int>& indices) {
+    QVector<int> normalized;
+    normalized.reserve(indices.size());
+    for (int index : indices) {
+        if (index >= 0 && index < m_meshes.size() &&
+            !normalized.contains(index)) {
+            normalized.append(index);
+        }
+    }
+    std::sort(normalized.begin(), normalized.end());
+    if (normalized == m_selectedMeshes) {
+        return;
+    }
+    m_selectedMeshes = normalized;
+    if (m_renderer) {
+        m_renderer->setSelectedMeshes(m_selectedMeshes);
+    }
+    emit selectionChanged();
     update();
 }
 
@@ -1239,12 +1334,132 @@ int RhiWidget::pickMesh(const QPoint& pos) const {
     return bestIndex;
 }
 
+QVector<int> RhiWidget::pickMeshesInRect(const QRect& rect) const {
+    QVector<int> result;
+    const QRect selRect = rect.normalized();
+    if (selRect.width() < 2 || selRect.height() < 2) {
+        return result;
+    }
+    if (m_meshes.isEmpty() || width() <= 0 || height() <= 0) {
+        return result;
+    }
+
+    const QMatrix4x4 mvp = m_camera.projectionMatrix() * m_camera.viewMatrix();
+    const float viewW = float(width());
+    const float viewH = float(height());
+
+    for (int i = 0; i < m_meshes.size(); ++i) {
+        RhiMesh* mesh = m_meshes[i];
+        if (!mesh || !mesh->isVisible()) {
+            continue;
+        }
+        if (mesh->isSkinned()) {
+            mesh->syncCpuSkinFromBones();
+        }
+        const CpuMesh& cpu = mesh->cpuMesh();
+        if (cpu.bbox.isEmpty()) {
+            continue;
+        }
+
+        const QMatrix4x4 transform = mesh->transform();
+        const QVector3D mn = cpu.bbox.min();
+        const QVector3D mx = cpu.bbox.max();
+
+        QRectF projected;
+        bool hasPoint = false;
+        for (int corner = 0; corner < 8; ++corner) {
+            const QVector3D local((corner & 1) ? mx.x() : mn.x(),
+                                  (corner & 2) ? mx.y() : mn.y(),
+                                  (corner & 4) ? mx.z() : mn.z());
+            const QVector4D clip =
+                mvp * QVector4D(transform.map(local), 1.0f);
+            if (clip.w() <= 1e-5f) {
+                continue;
+            }
+            const float ndcX = clip.x() / clip.w();
+            const float ndcY = clip.y() / clip.w();
+            const float sx = (ndcX * 0.5f + 0.5f) * viewW;
+            const float sy = (1.0f - (ndcY * 0.5f + 0.5f)) * viewH;
+            const QRectF point(sx - 0.5f, sy - 0.5f, 1.0f, 1.0f);
+            projected = hasPoint ? projected.united(point) : point;
+            hasPoint = true;
+        }
+
+        if (hasPoint && projected.intersects(QRectF(selRect))) {
+            result.append(i);
+        }
+    }
+    return result;
+}
+
+void RhiWidget::applyClickSelection(int index, Qt::KeyboardModifiers modifiers) {
+    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
+    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
+
+    if (shift && index >= 0) {
+        int anchor = m_selectionAnchor;
+        if (anchor < 0 || anchor >= m_meshes.size()) {
+            anchor = selectedMesh();
+        }
+        if (anchor < 0) {
+            anchor = index;
+        }
+        const int lo = qMin(anchor, index);
+        const int hi = qMax(anchor, index);
+        if (ctrl) {
+            QVector<int> selection = m_selectedMeshes;
+            for (int i = lo; i <= hi; ++i) {
+                if (!selection.contains(i)) {
+                    selection.append(i);
+                }
+            }
+            setSelectionInternal(selection);
+        } else {
+            QVector<int> range;
+            for (int i = lo; i <= hi; ++i) {
+                range.append(i);
+            }
+            setSelectionInternal(range);
+        }
+        return;
+    }
+
+    if (ctrl) {
+        if (index >= 0) {
+            toggleMeshSelection(index);
+        }
+        return;
+    }
+
+    selectMesh(index);
+}
+
+void RhiWidget::updateRubberBand() {
+    if (!m_rubberBand) {
+        return;
+    }
+    const QRect band = QRect(m_pressPos, m_lastMousePos).normalized();
+    if (!m_boxSelecting || band.width() < 2 || band.height() < 2) {
+        m_rubberBand->hide();
+        return;
+    }
+    m_rubberBand->setGeometry(band);
+    m_rubberBand->show();
+    m_rubberBand->raise();
+}
+
 void RhiWidget::mousePressEvent(QMouseEvent* e) {
     m_lastMousePos = e->pos();
     m_pressPos = e->pos();
     m_dragged = false;
     m_activeButton = e->button();
-    if (e->button() == Qt::LeftButton) {
+    m_boxSelecting =
+        (e->button() == Qt::LeftButton && m_toolMode == ToolMode::Select);
+    if (m_boxSelecting) {
+        if (m_rubberBand) {
+            m_rubberBand->hide();
+        }
+    } else if (e->button() == Qt::LeftButton) {
         m_camera.beginRotate(e->pos());
     }
 }
@@ -1252,6 +1467,13 @@ void RhiWidget::mousePressEvent(QMouseEvent* e) {
 void RhiWidget::mouseMoveEvent(QMouseEvent* e) {
     if ((e->pos() - m_pressPos).manhattanLength() > 3) {
         m_dragged = true;
+    }
+
+    if (m_boxSelecting && m_activeButton == Qt::LeftButton) {
+        m_lastMousePos = e->pos();
+        updateRubberBand();
+        update();
+        return;
     }
 
     const QPoint delta = e->pos() - m_lastMousePos;
@@ -1280,13 +1502,39 @@ void RhiWidget::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void RhiWidget::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == Qt::LeftButton && m_boxSelecting) {
+        m_boxSelecting = false;
+        if (m_rubberBand) {
+            m_rubberBand->hide();
+        }
+
+        const QRect band = QRect(m_pressPos, e->pos()).normalized();
+        if (m_dragged && band.width() > 3 && band.height() > 3) {
+            const QVector<int> hits = pickMeshesInRect(band);
+            if (e->modifiers().testFlag(Qt::ControlModifier) ||
+                e->modifiers().testFlag(Qt::ShiftModifier)) {
+                QVector<int> selection = m_selectedMeshes;
+                for (int index : hits) {
+                    if (!selection.contains(index)) {
+                        selection.append(index);
+                    }
+                }
+                setSelectionInternal(selection);
+            } else {
+                m_selectionAnchor = hits.isEmpty() ? -1 : hits.first();
+                setSelectionInternal(hits);
+            }
+        } else if (m_renderer) {
+            applyClickSelection(pickMesh(e->pos()), e->modifiers());
+        }
+        m_activeButton = Qt::NoButton;
+        m_dragged = false;
+        return;
+    }
+
     if (e->button() == Qt::LeftButton && !m_dragged && m_renderer &&
-        (m_renderMode == static_cast<int>(RenderMode::Selection) ||
-         m_toolMode == ToolMode::Select)) {
-        m_selectedMesh = pickMesh(e->pos());
-        m_renderer->setSelectedMesh(m_selectedMesh);
-        emit meshesChanged();
-        update();
+        m_renderMode == static_cast<int>(RenderMode::Selection)) {
+        applyClickSelection(pickMesh(e->pos()), e->modifiers());
     }
     if (m_dragged) {
         recordViewState();

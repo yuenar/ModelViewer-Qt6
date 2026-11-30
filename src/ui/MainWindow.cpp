@@ -32,6 +32,7 @@
 #include <QHash>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -57,6 +58,7 @@
 #include <QVBoxLayout>
 #include <QtConcurrent>
 #include <QtMath>
+#include <algorithm>
 
 namespace {
 
@@ -230,6 +232,12 @@ int MainWindow::createDocument(const QString& label) {
     connect(view, &RhiWidget::meshesChanged, this, [this, view]() {
         if (view == m_rhiWidget) {
             refreshObjectList();
+        }
+    });
+    connect(view, &RhiWidget::selectionChanged, this, [this, view]() {
+        if (view == m_rhiWidget && !m_updatingObjectUi) {
+            syncObjectSelectionFromView();
+            updateTransformUi();
         }
     });
     connect(view, &RhiWidget::projectionChanged, this,
@@ -956,7 +964,7 @@ void MainWindow::setupObjectDock() {
     auto* layout = new QVBoxLayout(panel);
 
     m_objectList = new QListWidget(panel);
-    m_objectList->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_objectList->setSelectionMode(QAbstractItemView::ExtendedSelection);
     layout->addWidget(m_objectList, 1);
 
     auto* buttonRow = new QHBoxLayout();
@@ -967,6 +975,15 @@ void MainWindow::setupObjectDock() {
     buttonRow->addWidget(hideAllButton);
     buttonRow->addWidget(swapButton);
     layout->addLayout(buttonRow);
+
+    auto* selectedRow = new QHBoxLayout();
+    auto* showSelectedButton = new QPushButton("Show Sel", panel);
+    auto* hideSelectedButton = new QPushButton("Hide Sel", panel);
+    auto* colorButton = new QPushButton("Color", panel);
+    selectedRow->addWidget(showSelectedButton);
+    selectedRow->addWidget(hideSelectedButton);
+    selectedRow->addWidget(colorButton);
+    layout->addLayout(selectedRow);
 
     auto* editRow = new QHBoxLayout();
     auto* duplicateButton = new QPushButton("Duplicate", panel);
@@ -1026,13 +1043,21 @@ void MainWindow::setupObjectDock() {
     auto* resetTransformButton = new QPushButton("Reset Transform", panel);
     layout->addWidget(resetTransformButton);
 
-    connect(m_objectList, &QListWidget::currentRowChanged,
+    connect(m_objectList, &QListWidget::itemSelectionChanged,
             this, &MainWindow::onObjectSelectionChanged);
     connect(m_objectList, &QListWidget::itemChanged,
             this, &MainWindow::onObjectItemChanged);
     connect(showAllButton, &QPushButton::clicked, this, &MainWindow::onShowAllObjects);
     connect(hideAllButton, &QPushButton::clicked, this, &MainWindow::onHideAllObjects);
     connect(swapButton, &QPushButton::clicked, this, &MainWindow::onSwapVisibility);
+    connect(showSelectedButton, &QPushButton::clicked, this, [this]() {
+        onShowSelectedObjects(true);
+    });
+    connect(hideSelectedButton, &QPushButton::clicked, this, [this]() {
+        onShowSelectedObjects(false);
+    });
+    connect(colorButton, &QPushButton::clicked, this,
+            &MainWindow::onColorSelectedObjects);
     connect(duplicateButton, &QPushButton::clicked, this,
             &MainWindow::onDuplicateObject);
     connect(renameButton, &QPushButton::clicked, this,
@@ -1085,17 +1110,47 @@ void MainWindow::refreshObjectList() {
         item->setData(Qt::UserRole, i);
     }
 
-    const int selected = m_rhiWidget->selectedMesh();
-    if (selected >= 0 && selected < m_objectList->count()) {
-        m_objectList->setCurrentRow(selected);
+    const QVector<int> selected = m_rhiWidget->selectedMeshes();
+    for (int i = 0; i < m_objectList->count(); ++i) {
+        QListWidgetItem* item = m_objectList->item(i);
+        const int index = item->data(Qt::UserRole).toInt();
+        if (selected.contains(index)) {
+            item->setSelected(true);
+        }
+    }
+    const int primary = m_rhiWidget->selectedMesh();
+    if (primary >= 0 && primary < m_objectList->count()) {
+        m_objectList->setCurrentItem(m_objectList->item(primary),
+                                     QItemSelectionModel::NoUpdate);
     }
     m_updatingObjectUi = false;
 
     updateTransformUi();
 }
 
+void MainWindow::syncObjectSelectionFromView() {
+    if (!m_objectList || !m_rhiWidget) {
+        return;
+    }
+    const QVector<int> selected = m_rhiWidget->selectedMeshes();
+    const int primary = m_rhiWidget->selectedMesh();
+
+    m_updatingObjectUi = true;
+    for (int i = 0; i < m_objectList->count(); ++i) {
+        QListWidgetItem* item = m_objectList->item(i);
+        const int index = item->data(Qt::UserRole).toInt();
+        item->setSelected(selected.contains(index));
+    }
+    if (primary >= 0 && primary < m_objectList->count()) {
+        m_objectList->setCurrentItem(m_objectList->item(primary),
+                                     QItemSelectionModel::NoUpdate);
+    }
+    m_updatingObjectUi = false;
+    updateTransformUi();
+}
+
 void MainWindow::updateTransformUi() {
-    const int row = m_objectList ? m_objectList->currentRow() : -1;
+    const int row = m_rhiWidget ? m_rhiWidget->selectedMesh() : -1;
     const bool valid = (row >= 0 && row < m_meshParams.size());
 
     m_updatingObjectUi = true;
@@ -1106,7 +1161,16 @@ void MainWindow::updateTransformUi() {
             m_rotateSpin[i]->setValue(params.rotate[i]);
             m_scaleSpin[i]->setValue(params.scale[i]);
         }
-        m_objectLabel->setText(QString("Selected: %1").arg(m_rhiWidget->meshName(row)));
+        const int count = m_rhiWidget->selectedMeshCount();
+        if (count > 1) {
+            m_objectLabel->setText(
+                QString("Selected: %1 objects (%2)")
+                    .arg(count)
+                    .arg(m_rhiWidget->meshName(row)));
+        } else {
+            m_objectLabel->setText(
+                QString("Selected: %1").arg(m_rhiWidget->meshName(row)));
+        }
     } else {
         for (int i = 0; i < 3; ++i) {
             m_translateSpin[i]->setValue(0.0);
@@ -1128,12 +1192,15 @@ void MainWindow::onObjectSelectionChanged() {
     if (m_updatingObjectUi || !m_objectList) {
         return;
     }
-    const int row = m_objectList->currentRow();
-    if (row >= 0 && row < m_rhiWidget->meshCount()) {
-        m_updatingObjectUi = true;
-        m_rhiWidget->selectMesh(row);
-        m_updatingObjectUi = false;
+    QVector<int> indices;
+    const QList<QListWidgetItem*> items = m_objectList->selectedItems();
+    for (QListWidgetItem* item : items) {
+        indices.append(item->data(Qt::UserRole).toInt());
     }
+
+    m_updatingObjectUi = true;
+    m_rhiWidget->setSelectedMeshes(indices);
+    m_updatingObjectUi = false;
     updateTransformUi();
 }
 
@@ -1149,10 +1216,10 @@ void MainWindow::onObjectItemChanged(QListWidgetItem* item) {
 }
 
 void MainWindow::onTransformChanged() {
-    if (m_updatingObjectUi || !m_objectList) {
+    if (m_updatingObjectUi || !m_rhiWidget) {
         return;
     }
-    const int row = m_objectList->currentRow();
+    const int row = m_rhiWidget->selectedMesh();
     if (row < 0 || row >= m_meshParams.size()) {
         return;
     }
@@ -1178,10 +1245,10 @@ void MainWindow::onTransformChanged() {
 }
 
 void MainWindow::onTransformCommitted() {
-    if (m_updatingObjectUi || !m_objectList) {
+    if (m_updatingObjectUi || !m_rhiWidget) {
         return;
     }
-    const int row = m_objectList->currentRow();
+    const int row = m_rhiWidget->selectedMesh();
     if (row < 0 || row >= m_meshParams.size()) {
         return;
     }
@@ -1220,28 +1287,35 @@ void MainWindow::applyMeshParams(int index, const MeshParams& params) {
     transform.scale(params.scale);
 
     m_updatingObjectUi = true;
-    if (m_objectList && m_objectList->currentRow() != index) {
-        m_objectList->setCurrentRow(index);
-    }
+    m_rhiWidget->selectMesh(index);
     m_rhiWidget->setMeshTransform(index, transform);
     m_updatingObjectUi = false;
-    updateTransformUi();
+    syncObjectSelectionFromView();
 }
 
 void MainWindow::onResetTransform() {
-    const int row = m_objectList ? m_objectList->currentRow() : -1;
-    if (row < 0 || row >= m_meshParams.size()) {
+    if (!m_rhiWidget) {
         return;
+    }
+    const QVector<int> selection = m_rhiWidget->selectedMeshes();
+    if (selection.isEmpty()) {
+        return;
+    }
+    if (m_meshParams.size() != m_rhiWidget->meshCount()) {
+        m_meshParams.resize(m_rhiWidget->meshCount());
     }
 
     m_updatingObjectUi = true;
-    m_meshParams[row] = MeshParams();
-    for (int i = 0; i < 3; ++i) {
-        m_translateSpin[i]->setValue(0.0);
-        m_rotateSpin[i]->setValue(0.0);
-        m_scaleSpin[i]->setValue(1.0);
+    for (int index : selection) {
+        if (index < 0 || index >= m_meshParams.size()) {
+            continue;
+        }
+        m_meshParams[index] = MeshParams();
+        m_rhiWidget->setMeshTransform(index, QMatrix4x4());
     }
-    m_rhiWidget->setMeshTransform(row, QMatrix4x4());
+    if (m_committedParams.size() != m_meshParams.size()) {
+        m_committedParams = m_meshParams;
+    }
     m_updatingObjectUi = false;
     updateTransformUi();
 }
@@ -1261,21 +1335,83 @@ void MainWindow::onSwapVisibility() {
     refreshObjectList();
 }
 
+void MainWindow::onShowSelectedObjects(bool visible) {
+    if (!m_rhiWidget) {
+        return;
+    }
+    const QVector<int> selection = m_rhiWidget->selectedMeshes();
+    if (selection.isEmpty()) {
+        statusBar()->showMessage("Select an object first", 2000);
+        return;
+    }
+    for (int index : selection) {
+        m_rhiWidget->setMeshVisible(index, visible);
+    }
+    refreshObjectList();
+    statusBar()->showMessage(
+        QString("%1 %2 selected object(s)")
+            .arg(visible ? "Shown" : "Hidden")
+            .arg(selection.size()),
+        2000);
+}
+
+void MainWindow::onColorSelectedObjects() {
+    if (!m_rhiWidget) {
+        return;
+    }
+    const QVector<int> selection = m_rhiWidget->selectedMeshes();
+    if (selection.isEmpty()) {
+        statusBar()->showMessage("Select an object first", 2000);
+        return;
+    }
+
+    const Material current = m_rhiWidget->meshMaterial(selection.first());
+    const QColor initial = QColor::fromRgbF(
+        qBound(0.0f, current.diffuse.x(), 1.0f),
+        qBound(0.0f, current.diffuse.y(), 1.0f),
+        qBound(0.0f, current.diffuse.z(), 1.0f));
+    const QColor color = QColorDialog::getColor(
+        initial, this, "Assign Color to Selected");
+    if (!color.isValid()) {
+        return;
+    }
+
+    const QVector3D rgb(float(color.redF()), float(color.greenF()),
+                        float(color.blueF()));
+    for (int index : selection) {
+        setMeshColor(index, rgb);
+    }
+    statusBar()->showMessage(
+        QString("Color applied to %1 object(s)").arg(selection.size()), 2000);
+}
+
 void MainWindow::onDuplicateObject() {
     if (!m_rhiWidget) {
         return;
     }
-    const int index = m_rhiWidget->selectedMesh();
-    if (index < 0) {
+    QVector<int> selection = m_rhiWidget->selectedMeshes();
+    if (selection.isEmpty()) {
         statusBar()->showMessage("Select an object first", 2000);
         return;
     }
-    const int copyIndex = m_rhiWidget->duplicateMeshAt(index);
-    if (copyIndex >= 0) {
-        m_rhiWidget->selectMesh(copyIndex);
+
+    std::sort(selection.begin(), selection.end());
+    QVector<int> copies;
+    int offset = 0;
+    m_updatingObjectUi = true;
+    for (int original : selection) {
+        const int copyIndex = m_rhiWidget->duplicateMeshAt(original + offset);
+        if (copyIndex >= 0) {
+            copies.append(copyIndex);
+            ++offset;
+        }
+    }
+    m_updatingObjectUi = false;
+    if (!copies.isEmpty()) {
+        m_rhiWidget->setSelectedMeshes(copies);
         refreshObjectList();
         statusBar()->showMessage(
-            QString("Duplicated object %1").arg(index), 2000);
+            QString("Duplicated %1 object(s)").arg(copies.size()), 2000);
     }
 }
 
@@ -1303,21 +1439,30 @@ void MainWindow::onDeleteObject() {
     if (!m_rhiWidget) {
         return;
     }
-    const int index = m_rhiWidget->selectedMesh();
-    if (index < 0) {
+    QVector<int> selection = m_rhiWidget->selectedMeshes();
+    if (selection.isEmpty()) {
         statusBar()->showMessage("Select an object first", 2000);
         return;
     }
-    if (m_rhiWidget->removeMeshAt(index)) {
-        m_meshParams.clear();
-        for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
-            m_meshParams.append(MeshParams());
-        }
-        m_committedParams = m_meshParams;
-        refreshObjectList();
-        statusBar()->showMessage(
-            QString("Deleted object %1").arg(index), 2000);
+
+    std::sort(selection.begin(), selection.end(),
+              [](int a, int b) { return a > b; });
+    m_updatingObjectUi = true;
+    for (int index : selection) {
+        m_rhiWidget->removeMeshAt(index);
     }
+    m_updatingObjectUi = false;
+
+    m_meshParams.clear();
+    m_committedParams.clear();
+    for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
+        m_meshParams.append(decomposeParams(m_rhiWidget->meshTransform(i)));
+    }
+    m_committedParams = m_meshParams;
+    m_undoStack->clear();
+    refreshObjectList();
+    statusBar()->showMessage(
+        QString("Deleted %1 object(s)").arg(selection.size()), 2000);
 }
 
 QAction* MainWindow::modeAction(int mode) const {
@@ -2393,9 +2538,17 @@ void MainWindow::onMaterialSettings() {
     MaterialDialog dialog(current, this);
     if (dialog.exec() == QDialog::Accepted) {
         if (selected >= 0) {
-            m_rhiWidget->setMeshMaterial(selected, dialog.getMaterial());
+            const QVector<int> selection = m_rhiWidget->selectedMeshes();
+            for (int index : selection) {
+                m_rhiWidget->setMeshMaterial(index, dialog.getMaterial());
+            }
             statusBar()->showMessage(
-                QString("Material updated: %1").arg(m_rhiWidget->meshName(selected)), 2000);
+                selection.size() > 1
+                    ? QString("Material updated for %1 objects")
+                          .arg(selection.size())
+                    : QString("Material updated: %1")
+                          .arg(m_rhiWidget->meshName(selected)),
+                2000);
         } else {
             m_rhiWidget->setMaterial(dialog.getMaterial());
             statusBar()->showMessage("Material updated for all objects", 2000);

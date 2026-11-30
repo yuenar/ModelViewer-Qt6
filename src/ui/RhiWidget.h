@@ -20,6 +20,7 @@
 #include <QHash>
 #include <QMatrix4x4>
 #include <QPoint>
+#include <QRect>
 #include <QTimer>
 #include <QVector4D>
 #include "../math/Camera.h"
@@ -118,7 +119,19 @@ class RhiWidget : public QRhiWidget {
   QVector4D clippingPlane() const { return m_clipPlane; }
 
   void selectMesh(int index);
-  int selectedMesh() const { return m_selectedMesh; }
+  /// @brief 主选中对象（多选时为首个），无选中返回 -1
+  int selectedMesh() const {
+    return m_selectedMeshes.isEmpty() ? -1 : m_selectedMeshes.first();
+  }
+  QVector<int> selectedMeshes() const { return m_selectedMeshes; }
+  int selectedMeshCount() const { return m_selectedMeshes.size(); }
+  bool isMeshSelected(int index) const {
+    return m_selectedMeshes.contains(index);
+  }
+  /// @brief 直接设置选中集合（越界索引会被忽略）
+  void setSelectedMeshes(const QVector<int>& indices);
+  /// @brief Ctrl 单击：切换某个对象的选中状态
+  void toggleMeshSelection(int index);
 
   void setAxisVisible(bool visible);
   bool isAxisVisible() const { return m_axisVisible; }
@@ -218,6 +231,7 @@ class RhiWidget : public QRhiWidget {
  signals:
   void projectionChanged(bool orthographic);
   void meshesChanged();
+  void selectionChanged();
   void viewHistoryChanged();
 
  protected:
@@ -233,6 +247,13 @@ class RhiWidget : public QRhiWidget {
 
  private:
   int pickMesh(const QPoint& pos) const;
+  /// @brief 框选：返回屏幕矩形内（包围盒投影相交）的可见对象
+  QVector<int> pickMeshesInRect(const QRect& rect) const;
+  /// @brief 处理单击选中（含 Ctrl 切换 / Shift 区间）
+  void applyClickSelection(int index, Qt::KeyboardModifiers modifiers);
+  /// @brief 规范化并应用选中集合，同步渲染器并发出 selectionChanged
+  void setSelectionInternal(const QVector<int>& indices);
+  void updateRubberBand();
   QVector3D unproject(const QPoint& pos, float ndcZ) const;
   void updateCursorForTool();
   void updateFps();
@@ -265,7 +286,10 @@ class RhiWidget : public QRhiWidget {
   Qt::MouseButton m_activeButton = Qt::NoButton;
   bool m_dragged = false;
 
-  int m_selectedMesh = -1;
+  QVector<int> m_selectedMeshes;
+  int m_selectionAnchor = -1;   ///< Shift 区间选择的锚点
+  bool m_boxSelecting = false;  ///< 选择工具下正在拖拽框选
+  QWidget* m_rubberBand = nullptr;
   int m_renderMode = 0;
   int m_displayStyle = 0;
   bool m_multiView = false;

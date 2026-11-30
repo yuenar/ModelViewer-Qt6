@@ -3194,16 +3194,22 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
 
         case RenderMode::Selection:
             drawSurface(cb, meshes, 0);
-            if (m_selectionPipeline && m_selectedMesh >= 0 &&
-                m_selectedMesh < meshes.size() && meshes[m_selectedMesh] &&
-                meshes[m_selectedMesh]->isVisible()) {
+            if (m_selectionPipeline) {
                 cb->setGraphicsPipeline(m_selectionPipeline);
-                const QRhiCommandBuffer::DynamicOffset offsets[2] = {
-                    frameOffset(0),
-                    skinOffset(m_meshSkinSlot.value(m_selectedMesh, 0))};
-                cb->setShaderResources(m_selectionSrb, 2, offsets);
-                RhiMesh* mesh = meshes[m_selectedMesh];
-                if (mesh->vertexBuffer() && mesh->indexBuffer()) {
+                for (int selectedIndex : m_selectedMeshes) {
+                    if (selectedIndex < 0 || selectedIndex >= meshes.size() ||
+                        !meshes[selectedIndex] ||
+                        !meshes[selectedIndex]->isVisible()) {
+                        continue;
+                    }
+                    const QRhiCommandBuffer::DynamicOffset offsets[2] = {
+                        frameOffset(0),
+                        skinOffset(m_meshSkinSlot.value(selectedIndex, 0))};
+                    cb->setShaderResources(m_selectionSrb, 2, offsets);
+                    RhiMesh* mesh = meshes[selectedIndex];
+                    if (!mesh->vertexBuffer() || !mesh->indexBuffer()) {
+                        continue;
+                    }
                     const QRhiCommandBuffer::VertexInput bindings[2] = {
                         {mesh->vertexBuffer(), 0},
                         {mesh->skinVertexBuffer(), 0},

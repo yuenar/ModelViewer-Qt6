@@ -157,6 +157,8 @@ class MainWindow : public QMainWindow {
   void onShowAllObjects();
   void onHideAllObjects();
   void onSwapVisibility();
+  void onShowSelectedObjects(bool visible);
+  void onColorSelectedObjects();
   void onDuplicateObject();
   void onRenameObject();
   void onDeleteObject();
@@ -186,6 +188,7 @@ class MainWindow : public QMainWindow {
   void toggleRenderMode(int mode);
   QAction* modeAction(int mode) const;
   void refreshObjectList();
+  void syncObjectSelectionFromView();
   void updateTransformUi();
   void syncMeshParams();
   void addRecentFile(const QString& path);
