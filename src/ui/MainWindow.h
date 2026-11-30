@@ -204,6 +204,7 @@ class MainWindow : public QMainWindow {
   void onColorSelectedObjects();
   void onIsolateSelection();
   void onShowParentChain();
+  void onManageMeasurements();
   void onDuplicateObject();
   void onRenameObject();
   void onDeleteObject();

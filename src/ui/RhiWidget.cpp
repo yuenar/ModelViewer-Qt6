@@ -1682,6 +1682,18 @@ QString RhiWidget::measurementText(int index) const {
     return m_measurements[index].text;
 }
 
+void RhiWidget::removeMeasurement(int index) {
+    if (index < 0 || index >= m_measurements.size()) {
+        return;
+    }
+    m_measurements.removeAt(index);
+    emit measurementsChanged();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
 QString RhiWidget::annotationText(int index) const {
     if (index < 0 || index >= m_annotations.size()) {
         return QString();

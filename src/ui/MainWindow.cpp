@@ -41,6 +41,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -1371,6 +1372,10 @@ void MainWindow::setupMenus() {
             m_rhiWidget->clearAnnotations();
         }
     });
+    QAction* manageMeasurementsAction =
+        measureMenu->addAction("&Manage Annotations / Measurements...");
+    connect(manageMeasurementsAction, &QAction::triggered, this,
+            &MainWindow::onManageMeasurements);
     QMenu* unitMenu = measureMenu->addMenu("&Units");
     auto* unitGroup = new QActionGroup(this);
     const QStringList unitNames = {"Millimeters", "Centimeters", "Meters",
@@ -2496,6 +2501,100 @@ void MainWindow::onShowParentChain() {
     refreshObjectList();
     statusBar()->showMessage(
         QString("Showing parent chain with %1 object(s)").arg(keep.size()), 2000);
+}
+
+void MainWindow::onManageMeasurements() {
+    if (!m_rhiWidget) {
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle("Annotations & Measurements");
+    dialog.resize(500, 480);
+    auto* layout = new QVBoxLayout(&dialog);
+
+    auto* annotationGroup = new QGroupBox("Annotations", &dialog);
+    auto* annotationLayout = new QVBoxLayout(annotationGroup);
+    auto* annotationList = new QListWidget(annotationGroup);
+    annotationLayout->addWidget(annotationList);
+    auto* annotationButtons = new QHBoxLayout();
+    auto* deleteAnnotationButton =
+        new QPushButton("Delete Selected", annotationGroup);
+    auto* clearAnnotationButton = new QPushButton("Clear All", annotationGroup);
+    annotationButtons->addWidget(deleteAnnotationButton);
+    annotationButtons->addWidget(clearAnnotationButton);
+    annotationButtons->addStretch();
+    annotationLayout->addLayout(annotationButtons);
+    layout->addWidget(annotationGroup, 1);
+
+    auto* measurementGroup = new QGroupBox("Measurements", &dialog);
+    auto* measurementLayout = new QVBoxLayout(measurementGroup);
+    auto* measurementList = new QListWidget(measurementGroup);
+    measurementLayout->addWidget(measurementList);
+    auto* measurementButtons = new QHBoxLayout();
+    auto* deleteMeasurementButton =
+        new QPushButton("Delete Selected", measurementGroup);
+    auto* clearMeasurementButton =
+        new QPushButton("Clear All", measurementGroup);
+    measurementButtons->addWidget(deleteMeasurementButton);
+    measurementButtons->addWidget(clearMeasurementButton);
+    measurementButtons->addStretch();
+    measurementLayout->addLayout(measurementButtons);
+    layout->addWidget(measurementGroup, 1);
+
+    auto* closeRow = new QHBoxLayout();
+    closeRow->addStretch();
+    auto* closeButton = new QPushButton("Close", &dialog);
+    closeRow->addWidget(closeButton);
+    layout->addLayout(closeRow);
+
+    auto refresh = [this, annotationList, measurementList]() {
+        annotationList->clear();
+        for (int i = 0; i < m_rhiWidget->annotationCount(); ++i) {
+            const QVector3D anchor = m_rhiWidget->annotationAnchor(i);
+            annotationList->addItem(
+                QString("%1  @ (%2, %3, %4)")
+                    .arg(m_rhiWidget->annotationText(i))
+                    .arg(double(anchor.x()), 0, 'f', 3)
+                    .arg(double(anchor.y()), 0, 'f', 3)
+                    .arg(double(anchor.z()), 0, 'f', 3));
+        }
+        measurementList->clear();
+        for (int i = 0; i < m_rhiWidget->measurementCount(); ++i) {
+            measurementList->addItem(m_rhiWidget->measurementText(i));
+        }
+    };
+
+    connect(deleteAnnotationButton, &QPushButton::clicked, &dialog,
+            [this, annotationList, refresh]() {
+                const int row = annotationList->currentRow();
+                if (row >= 0) {
+                    m_rhiWidget->removeAnnotation(row);
+                    refresh();
+                }
+            });
+    connect(clearAnnotationButton, &QPushButton::clicked, &dialog,
+            [this, annotationList, refresh]() {
+                m_rhiWidget->clearAnnotations();
+                refresh();
+            });
+    connect(deleteMeasurementButton, &QPushButton::clicked, &dialog,
+            [this, measurementList, refresh]() {
+                const int row = measurementList->currentRow();
+                if (row >= 0) {
+                    m_rhiWidget->removeMeasurement(row);
+                    refresh();
+                }
+            });
+    connect(clearMeasurementButton, &QPushButton::clicked, &dialog,
+            [this, measurementList, refresh]() {
+                m_rhiWidget->clearMeasurements();
+                refresh();
+            });
+    connect(closeButton, &QPushButton::clicked, &dialog, &QDialog::accept);
+
+    refresh();
+    dialog.exec();
 }
 
 void MainWindow::onDuplicateObject() {

@@ -176,6 +176,7 @@ class RhiWidget : public QRhiWidget {
   void addBoundingBoxMeasurement();
   int measurementCount() const { return m_measurements.size(); }
   QString measurementText(int index) const;
+  void removeMeasurement(int index);
   int annotationCount() const { return m_annotations.size(); }
   QString annotationText(int index) const;
   QVector3D annotationAnchor(int index) const;
