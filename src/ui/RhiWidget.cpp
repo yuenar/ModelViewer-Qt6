@@ -15,6 +15,7 @@
 #include <QDebug>
 #include <QHash>
 #include <QtMath>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -202,7 +203,7 @@ void RhiWidget::render(QRhiCommandBuffer* cb) {
         m_camera.setAspectRatio(float(pixelSize.width()) / float(pixelSize.height()));
     }
 
-    m_renderer->render(cb, m_meshes, m_camera, m_light, m_material);
+    m_renderer->render(cb, m_meshes, m_camera, m_lights, m_material);
 
     ++m_frameCounter;
     if (m_fpsTimer.elapsed() >= 1000) {
@@ -554,7 +555,22 @@ void RhiWidget::applyMaterialPreset(const QString& name) {
 }
 
 void RhiWidget::setLight(const Light& light) {
+    if (m_lights.isEmpty()) {
+        m_lights.append(light);
+    } else {
+        m_lights[0] = light;
+    }
     m_light = light;
+    update();
+}
+
+Light RhiWidget::getLight() const {
+    return m_lights.isEmpty() ? Light() : m_lights.first();
+}
+
+void RhiWidget::setLights(const QVector<Light>& lights) {
+    m_lights = lights;
+    m_light = m_lights.isEmpty() ? Light() : m_lights.first();
     update();
 }
 

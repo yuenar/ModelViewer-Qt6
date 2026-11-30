@@ -223,7 +223,8 @@ void MobileRhiItemRenderer::render(QRhiCommandBuffer* cb) {
   }
 
   // 与桌面 RhiWidget::render 完全一致的核心调用（内部自动上传网格）
-  m_renderer->render(cb, m_meshes, m_camera, m_light, m_material);
+  m_renderer->render(cb, m_meshes, m_camera, QVector<Light>{m_light},
+                     m_material);
 
   // 截图：绘制完成后从离屏颜色纹理读回（GLES 同步 / Vulkan 异步）
   if (m_grabRequested && grabFrame(cb)) {

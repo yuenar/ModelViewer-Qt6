@@ -63,7 +63,9 @@ class RhiWidget : public QRhiWidget {
   void setMeshMaterial(int index, const Material& mat);
   Material meshMaterial(int index) const;
   void setLight(const Light& light);
-  Light getLight() const { return m_light; }
+  Light getLight() const;
+  void setLights(const QVector<Light>& lights);
+  const QVector<Light>& lights() const { return m_lights; }
 
   void setBackgroundColors(const QVector3D& topColor, const QVector3D& botColor);
   QVector3D backgroundTopColor() const { return m_bgTopColor; }
@@ -228,6 +230,7 @@ class RhiWidget : public QRhiWidget {
   Camera m_camera;
   Material m_material;
   Light m_light;
+  QVector<Light> m_lights = {Light()};
   QVector<RhiMesh*> m_meshes;
   BoundingBox m_sceneBbox;
   QString m_sourceLabel;

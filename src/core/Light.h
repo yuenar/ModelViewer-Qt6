@@ -17,38 +17,57 @@
 
 #include <QVector3D>
 
+/// @brief 光源类型
+enum class LightType {
+  Directional = 0,  ///< 方向光（太阳），无位置衰减
+  Point = 1,        ///< 点光源
+  Spot = 2          ///< 聚光灯
+};
+
 /// @brief 光源数据结构，用于定义场景中的光照参数
-/// 
-/// 该结构体定义了点光源的基本属性，包括位置和颜色。
-/// 当前实现为简化的点光源模型，可用于 Phong 光照计算。
-/// 未来可扩展支持更多光源类型（方向光、聚光灯等）和属性。
-/// 
+///
+/// 支持方向光 / 点光源 / 聚光灯三类。渲染器最多接收 8 盏灯，
+/// 第一盏（light[0]）作为主光，阴影只由主光产生。
+///
 /// 使用示例：
 /// @code
 /// Light light;
-/// light.position = QVector3D(10.0f, 10.0f, 10.0f);
-/// light.color = QVector3D(1.0f, 0.8f, 0.6f);  // 暖白色光
+/// light.type = LightType::Point;
+/// light.position = QVector3D(5, 5, 5);
+/// light.color = QVector3D(1.0f, 0.9f, 0.8f);
+/// light.intensity = 2.0f;
+/// light.range = 20.0f;
 /// @endcode
 struct Light {
-  /// @brief 光源在世界坐标系中的位置
-  /// 
-  /// 默认值为 (5.0f, 5.0f, 5.0f)，位于场景右上方。
-  /// 对于点光源，该位置决定了光照的方向和衰减。
-  /// 坐标系使用右手坐标系。
+  /// @brief 光源类型
+  LightType type = LightType::Point;
+
+  /// @brief 光源在世界坐标系中的位置（点光 / 聚光使用）
   QVector3D position{5.0f, 5.0f, 5.0f};
-  
-  /// @brief 光源的颜色，使用 RGB 颜色空间
-  /// 
-  /// 每个分量的取值范围为 [0.0, 1.0]：
-  /// - x 分量：红色强度
-  /// - y 分量：绿色强度  
-  /// - z 分量：蓝色强度
-  /// 
-  /// 默认值为 (1.0f, 1.0f, 1.0f)，表示纯白光。
-  /// 可以通过调整分量比例来创建不同色温的光源：
-  /// - (1.0, 0.8, 0.6) - 暖白光
-  /// - (0.6, 0.8, 1.0) - 冷白光
+
+  /// @brief 光照方向（方向光 / 聚光使用），非零即可，使用时归一化
+  QVector3D direction{0.0f, -1.0f, 0.0f};
+
+  /// @brief 光源颜色（RGB）
   QVector3D color{1.0f, 1.0f, 1.0f};
+
+  /// @brief 强度倍率
+  float intensity = 1.0f;
+
+  /// @brief 衰减半径（点光 / 聚光）；<= 0 表示不衰减，保持旧版效果
+  float range = 0.0f;
+
+  /// @brief 聚光内锥角（度）
+  float innerConeDegrees = 25.0f;
+
+  /// @brief 聚光外锥角（度）
+  float outerConeDegrees = 35.0f;
+
+  /// @brief 是否启用
+  bool enabled = true;
+
+  /// @brief 是否投射阴影（仅第一盏灯生效）
+  bool castShadow = true;
 };
 
 #endif  // MODELVIEWER_SRC_CORE_LIGHT_H_

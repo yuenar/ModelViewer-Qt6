@@ -1,4 +1,4 @@
-﻿#version 460
+#version 460
 
 layout(location = 0) in  vec3 fragPos;
 layout(location = 1) in  vec3 fragNormal;
@@ -10,11 +10,14 @@ layout(location = 0) out vec4 outColor;
 // 造成 "Uniform _171 type mismatch with other stage" 链接失败。
 layout(std140, binding = 0) uniform FrameUBO {
     mat4 model; mat4 view; mat4 projection; mat4 normalMatrix;
-    vec3 lightPos;   float _p0;
+    vec3 lightPos; float _p0;
     vec3 lightColor; float _p1;
-    vec3 viewPos;    float _p2;
-    mat4 lightSpace;
-    mat4 shadowBias;
+    vec3 viewPos; float lightCount;
+    mat4 lightSpace; mat4 shadowBias;
+    vec4 lightPosition[8];
+    vec4 lightDirection[8];
+    vec4 lightColorArr[8];
+    vec4 lightSpot[8];
 } frameUbo;
 
 layout(std140, binding = 1) uniform MaterialUBO {
@@ -30,6 +33,38 @@ layout(std140, binding = 1) uniform MaterialUBO {
 // 深度比较采样器（与 QRhiSampler::setTextureCompareOp 配合）
 layout(binding = 2) uniform sampler2DShadow shadowMap;
 layout(binding = 3) uniform sampler2D diffuseMap;
+
+/// 计算第 i 盏灯在片元 P 处的入射方向与辐射度
+bool sampleLight(int i, vec3 P, out vec3 L, out vec3 radiance) {
+    vec4 posPack = frameUbo.lightPosition[i];
+    vec4 dirPack = frameUbo.lightDirection[i];
+    vec4 colPack = frameUbo.lightColorArr[i];
+    vec4 spotPack = frameUbo.lightSpot[i];
+    if (spotPack.w < 0.5) {
+        return false;
+    }
+
+    const int type = int(posPack.w + 0.5);
+    float attenuation = 1.0;
+    if (type == 0) {
+        L = -normalize(dirPack.xyz);
+    } else {
+        vec3 toLight = posPack.xyz - P;
+        float dist = max(length(toLight), 1e-4);
+        L = toLight / dist;
+        if (colPack.w > 0.0) {
+            float ratio = dist / colPack.w;
+            attenuation = clamp(1.0 - ratio * ratio, 0.0, 1.0);
+            attenuation *= attenuation;
+        }
+        if (type == 2) {
+            float cd = dot(-L, normalize(dirPack.xyz));
+            attenuation *= smoothstep(spotPack.y, spotPack.x, cd);
+        }
+    }
+    radiance = colPack.rgb * dirPack.w * attenuation;
+    return attenuation > 0.0001;
+}
 
 float sampleShadow(vec4 lightClip) {
     vec3 v = lightClip.xyz / lightClip.w;
@@ -62,17 +97,38 @@ vec4 resolveTexel(vec2 uv, float opacity, float alphaMode, float alphaCutoff) {
 
 void main() {
     vec3 N = normalize(fragNormal);
-    vec3 L = normalize(frameUbo.lightPos - fragPos);
     vec3 V = normalize(frameUbo.viewPos - fragPos);
-    vec3 R = reflect(-L, N);
 
-    float shadow = sampleShadow(vLightClip);
+    // 阴影只作用于主光（i == 0）
+    const float shadow = sampleShadow(vLightClip);
 
-    vec3 a = materialUbo.ambient * frameUbo.lightColor;
-    vec3 d = materialUbo.diffuse * frameUbo.lightColor * max(dot(N, L), 0.0) * shadow;
-    vec3 s = materialUbo.specular * frameUbo.lightColor * pow(max(dot(R, V), 0.0), max(materialUbo.shininess, 1.0)) * shadow;
+    vec3 direct = vec3(0.0);
+    const int count = int(frameUbo.lightCount);
+    for (int i = 0; i < 8; ++i) {
+        if (i >= count) {
+            break;
+        }
+        vec3 L;
+        vec3 radiance;
+        if (!sampleLight(i, fragPos, L, radiance)) {
+            continue;
+        }
+        if (i == 0) {
+            radiance *= shadow;
+        }
+        vec3 R = reflect(-L, N);
+        float diff = max(dot(N, L), 0.0);
+        float spec = pow(max(dot(R, V), 0.0), max(materialUbo.shininess, 1.0));
+        direct += (materialUbo.diffuse * diff + materialUbo.specular * spec) *
+                  radiance;
+    }
+
+    vec3 ambientTerm = materialUbo.ambient;
+    if (count > 0) {
+        ambientTerm *= frameUbo.lightColor * frameUbo.lightDirection[0].w;
+    }
 
     vec4 texel = resolveTexel(vTexCoord, materialUbo.opacity,
                               materialUbo.alphaMode, materialUbo.alphaCutoff);
-    outColor = vec4((a + d + s) * texel.rgb, texel.a);
+    outColor = vec4((ambientTerm + direct) * texel.rgb, texel.a);
 }

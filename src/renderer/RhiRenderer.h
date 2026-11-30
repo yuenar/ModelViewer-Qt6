@@ -36,16 +36,25 @@
 class RhiMesh;
 
 /// @brief 帧统一缓冲区（std140，与着色器 FrameUBO 一致）
+///
+/// 支持最多 8 盏灯：lightPosition.xyz + type、lightDirection.xyz + intensity、
+/// lightColor.rgb + range、lightSpot = (cosInner, cosOuter, castShadow, enabled)。
 struct alignas(16) FrameUBOData {
+  static constexpr int kMaxLights = 8;
   float model[16];
   float view[16];
   float projection[16];
   float normalMatrix[16];
-  float lightPos[3];   float _pad0;
-  float lightColor[3]; float _pad1;
-  float viewPos[3];    float _pad2;
+  // 旧版单光字段保留在原偏移，避免未改造的着色器读到错位数据
+  float lightPos[3];          float _pad0;
+  float legacyLightColor[3];  float _pad1;
+  float viewPos[3];           float lightCount;   ///< viewPos.w 打包灯数
   float lightSpace[16];
   float shadowBias[16];
+  float lightPosition[kMaxLights][4];
+  float lightDirection[kMaxLights][4];
+  float lightColor[kMaxLights][4];
+  float lightSpot[kMaxLights][4];
 };
 
 /// @brief 材质统一缓冲区（std140，与着色器 MaterialUBO 一致）
@@ -310,7 +319,7 @@ class RhiRenderer {
   void render(QRhiCommandBuffer* cb,
               const QVector<RhiMesh*>& meshes,
               const Camera& cam,
-              const Light& light,
+              const QVector<Light>& lights,
               const Material& mat);
 
  private:
@@ -416,7 +425,7 @@ class RhiRenderer {
   void buildAllPipelines();
   void destroyPipelines();
 
-  FrameUBOData makeFrameData(const Camera& cam, const Light& light,
+  FrameUBOData makeFrameData(const Camera& cam, const QVector<Light>& lights,
                              float aspect, const QMatrix4x4& lightSpace,
                              const QMatrix4x4& shadowBias) const;
 

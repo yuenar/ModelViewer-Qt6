@@ -2267,7 +2267,8 @@ void RhiRenderer::drawWireOverlay(QRhiCommandBuffer* cb,
     drawWireframe(cb, meshes, m_wireframeSrb, slot);
 }
 
-FrameUBOData RhiRenderer::makeFrameData(const Camera& cam, const Light& light,
+FrameUBOData RhiRenderer::makeFrameData(const Camera& cam,
+                                        const QVector<Light>& lights,
                                         float aspect, const QMatrix4x4& lightSpace,
                                         const QMatrix4x4& shadowBias) const {
     FrameUBOData data{};
@@ -2285,15 +2286,50 @@ FrameUBOData RhiRenderer::makeFrameData(const Camera& cam, const Light& light,
     copyMatrix(data.lightSpace, lightSpace);
     copyMatrix(data.shadowBias, shadowBias);
 
-    data.lightPos[0] = light.position.x();
-    data.lightPos[1] = light.position.y();
-    data.lightPos[2] = light.position.z();
-    data.lightColor[0] = light.color.x();
-    data.lightColor[1] = light.color.y();
-    data.lightColor[2] = light.color.z();
     data.viewPos[0] = cam.position().x();
     data.viewPos[1] = cam.position().y();
     data.viewPos[2] = cam.position().z();
+
+    const int count = qMin(int(lights.size()), int(FrameUBOData::kMaxLights));
+    data.lightCount = float(count);
+
+    // 旧版单光字段：取第一盏灯，保证未改造的着色器（cap/text3d 等）行为不变
+    if (count > 0) {
+        data.lightPos[0] = lights[0].position.x();
+        data.lightPos[1] = lights[0].position.y();
+        data.lightPos[2] = lights[0].position.z();
+        data.legacyLightColor[0] = lights[0].color.x();
+        data.legacyLightColor[1] = lights[0].color.y();
+        data.legacyLightColor[2] = lights[0].color.z();
+    }
+    for (int i = 0; i < count; ++i) {
+        const Light& light = lights[i];
+        const float type = float(int(light.type));
+        const float spotInner =
+            std::cos(qDegreesToRadians(qBound(0.0f, light.innerConeDegrees, 89.0f)));
+        const float spotOuter =
+            std::cos(qDegreesToRadians(qBound(0.0f, light.outerConeDegrees, 89.9f)));
+
+        data.lightPosition[i][0] = light.position.x();
+        data.lightPosition[i][1] = light.position.y();
+        data.lightPosition[i][2] = light.position.z();
+        data.lightPosition[i][3] = type;
+
+        data.lightDirection[i][0] = light.direction.x();
+        data.lightDirection[i][1] = light.direction.y();
+        data.lightDirection[i][2] = light.direction.z();
+        data.lightDirection[i][3] = light.intensity;
+
+        data.lightColor[i][0] = light.color.x();
+        data.lightColor[i][1] = light.color.y();
+        data.lightColor[i][2] = light.color.z();
+        data.lightColor[i][3] = light.range;
+
+        data.lightSpot[i][0] = spotInner;
+        data.lightSpot[i][1] = spotOuter;
+        data.lightSpot[i][2] = (i == 0 && light.castShadow) ? 1.0f : 0.0f;
+        data.lightSpot[i][3] = light.enabled ? 1.0f : 0.0f;
+    }
 
     return data;
 }
@@ -2375,7 +2411,7 @@ void RhiRenderer::drawMultiView(QRhiCommandBuffer* cb,
 void RhiRenderer::render(QRhiCommandBuffer* cb,
                          const QVector<RhiMesh*>& meshes,
                          const Camera& cam,
-                         const Light& light,
+                         const QVector<Light>& lights,
                          const Material& mat) {
     if (!m_initialized || !m_rt) {
         return;
@@ -2522,21 +2558,30 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         cb->resourceUpdate(skinBatch);
     }
 
-    // ── 阴影矩阵 ────────────────────────────────────────────
+    // ── 阴影矩阵（仅主光产生阴影）────────────────────────────
     QMatrix4x4 lightSpace;
     QMatrix4x4 shadowBias;
     if (m_renderMode == RenderMode::ShadowMapping && !m_multiView &&
-        m_shadowedPhongPipeline) {
-        QVector3D lightDir = light.position;
-        if (lightDir.lengthSquared() < 1e-8f) {
-            lightDir = QVector3D(0, 1, 0);
+        m_shadowedPhongPipeline && !lights.isEmpty()) {
+        const Light& mainLight = lights.first();
+        // toLight：从场景中心指向光源的方向（方向光取光照方向的反向）
+        QVector3D toLight = mainLight.direction;
+        if (mainLight.type == LightType::Point ||
+            mainLight.type == LightType::Spot) {
+            toLight = mainLight.position - m_sceneCenter;
+        } else {
+            toLight = -toLight;
         }
-        lightDir.normalize();
+        if (toLight.lengthSquared() < 1e-8f) {
+            toLight = QVector3D(0, 1, 0);
+        }
+        toLight.normalize();
 
         const float radius = qMax(m_sceneRadius, 1.0f);
-        const QVector3D lightEye = m_sceneCenter + lightDir * radius * 3.0f;
+        const QVector3D lightEye = m_sceneCenter + toLight * radius * 3.0f;
         const QVector3D up =
-            (qAbs(lightDir.y()) > 0.99f) ? QVector3D(0, 0, 1) : QVector3D(0, 1, 0);
+            (qAbs(toLight.y()) > 0.99f) ? QVector3D(0, 0, 1)
+                                        : QVector3D(0, 1, 0);
 
         QMatrix4x4 lightView;
         lightView.lookAt(lightEye, m_sceneCenter, up);
@@ -2601,7 +2646,7 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
     auto* updates = m_rhi->nextResourceUpdateBatch();
 
     for (int i = 0; i < slotCount; ++i) {
-        const FrameUBOData frame = makeFrameData(viewCameras[i], light, aspect,
+        const FrameUBOData frame = makeFrameData(viewCameras[i], lights, aspect,
                                                  lightSpace, shadowBias);
         updates->updateDynamicBuffer(m_frameUBO, quint32(i * m_frameStride),
                                      sizeof(FrameUBOData), &frame);

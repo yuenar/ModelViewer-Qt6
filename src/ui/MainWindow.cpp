@@ -2336,9 +2336,9 @@ void MainWindow::onMaterialSettings() {
 }
 
 void MainWindow::onLightSettings() {
-    LightDialog dialog(m_rhiWidget->getLight(), this);
+    LightDialog dialog(m_rhiWidget->lights(), this);
     if (dialog.exec() == QDialog::Accepted) {
-        m_rhiWidget->setLight(dialog.getLight());
+        m_rhiWidget->setLights(dialog.getLights());
     }
 }
 

@@ -24,7 +24,12 @@ layout(std140, binding = 0) uniform FrameUBO {
     mat4 model; mat4 view; mat4 projection; mat4 normalMatrix;
     vec3 lightPos;   float _p0;
     vec3 lightColor; float _p1;
-    vec3 viewPos;    float _p2;
+    vec3 viewPos;    float lightCount;
+    mat4 lightSpace; mat4 shadowBias;
+    vec4 lightPosition[8];
+    vec4 lightDirection[8];
+    vec4 lightColorArr[8];
+    vec4 lightSpot[8];
 };
 
 layout(std140, binding = 1) uniform MaterialUBO {
@@ -93,6 +98,38 @@ vec3 hdrEnvironment(vec3 dir, float lod) {
            envIntensity;
 }
 
+/// 计算第 i 盏灯在片元 P 处的入射方向与辐射度
+bool sampleLight(int i, vec3 P, out vec3 L, out vec3 radiance) {
+    vec4 posPack = lightPosition[i];
+    vec4 dirPack = lightDirection[i];
+    vec4 colPack = lightColorArr[i];
+    vec4 spotPack = lightSpot[i];
+    if (spotPack.w < 0.5) {
+        return false;
+    }
+
+    const int type = int(posPack.w + 0.5);
+    float attenuation = 1.0;
+    if (type == 0) {
+        L = -normalize(dirPack.xyz);
+    } else {
+        vec3 toLight = posPack.xyz - P;
+        float dist = max(length(toLight), 1e-4);
+        L = toLight / dist;
+        if (colPack.w > 0.0) {
+            float ratio = dist / colPack.w;
+            attenuation = clamp(1.0 - ratio * ratio, 0.0, 1.0);
+            attenuation *= attenuation;
+        }
+        if (type == 2) {
+            float cd = dot(-L, normalize(dirPack.xyz));
+            attenuation *= smoothstep(spotPack.y, spotPack.x, cd);
+        }
+    }
+    radiance = colPack.rgb * dirPack.w * attenuation;
+    return attenuation > 0.0001;
+}
+
 /// 取贴图颜色并按材质的 alpha 模式处理透明度
 /// @return rgb 为贴图颜色，a 为最终不透明度（不透明/遮罩模式恒为 1）
 vec4 resolveTexel(vec2 uv, float opacity, float alphaMode, float alphaCutoff) {
@@ -119,8 +156,7 @@ void main() {
     }
 
     vec3 V = normalize(viewPos - fragPos);
-    vec3 L = normalize(lightPos - fragPos);
-    vec3 H = normalize(V + L);
+    float NdotV = max(dot(N, V), 0.0);
 
     float rough = clamp(roughness, 0.05, 1.0);
     float metal = clamp(metallic, 0.0, 1.0);
@@ -136,22 +172,34 @@ void main() {
     vec3 baseColor = diffuse * texel.rgb;
     vec3 F0 = mix(vec3(0.04), baseColor, metal);
 
-    float NDF = DistributionGGX(N, H, rough);
-    float G   = GeometrySmith(N, V, L, rough);
-    vec3  F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
+    vec3 Lo = vec3(0.0);
+    const int count = int(lightCount);
+    for (int i = 0; i < 8; ++i) {
+        if (i >= count) {
+            break;
+        }
+        vec3 L;
+        vec3 radiance;
+        if (!sampleLight(i, fragPos, L, radiance)) {
+            continue;
+        }
+        vec3 H = normalize(V + L);
 
-    vec3 numerator   = NDF * G * F;
-    float denominator = 4.0 * max(dot(N, V), 0.0) * max(dot(N, L), 0.0) + 0.0001;
-    vec3 specularTerm = numerator / denominator;
+        float NDF = DistributionGGX(N, H, rough);
+        float G   = GeometrySmith(N, V, L, rough);
+        vec3  F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
 
-    vec3 kS = F;
-    vec3 kD = (vec3(1.0) - kS) * (1.0 - metal);
+        vec3 numerator   = NDF * G * F;
+        float denominator =
+            4.0 * max(dot(N, V), 0.0) * max(dot(N, L), 0.0) + 0.0001;
+        vec3 specularTerm = numerator / denominator;
 
-    float NdotL = max(dot(N, L), 0.0);
-    float NdotV = max(dot(N, V), 0.0);
-    vec3 radiance = lightColor;
+        vec3 kS = F;
+        vec3 kD = (vec3(1.0) - kS) * (1.0 - metal);
 
-    vec3 Lo = (kD * baseColor / PI + specularTerm) * radiance * NdotL;
+        float NdotL = max(dot(N, L), 0.0);
+        Lo += (kD * baseColor / PI + specularTerm) * radiance * NdotL;
+    }
 
     // 预卷积 IBL：漫反射取最粗一级（球面模糊后的平均辐射）并乘 π 得到辐照度，
     // 镜面按 sqrt(roughness) 选取对应粗糙度的 mip
