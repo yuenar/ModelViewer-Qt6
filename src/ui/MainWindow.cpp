@@ -541,6 +541,23 @@ void MainWindow::setupMenus() {
     connect(m_actionAo, &QAction::toggled, this, &MainWindow::setAoEnabled);
 
     postMenu->addSeparator();
+    QAction* bloomAction = postMenu->addAction("&Bloom");
+    bloomAction->setCheckable(true);
+    connect(bloomAction, &QAction::toggled, this, [this](bool enabled) {
+        m_rhiWidget->setBloomEnabled(enabled);
+    });
+    QAction* vignetteAction = postMenu->addAction("&Vignette");
+    vignetteAction->setCheckable(true);
+    connect(vignetteAction, &QAction::toggled, this, [this](bool enabled) {
+        m_rhiWidget->setVignetteEnabled(enabled);
+    });
+    QAction* outlineAction = postMenu->addAction("Depth &Outline");
+    outlineAction->setCheckable(true);
+    connect(outlineAction, &QAction::toggled, this, [this](bool enabled) {
+        m_rhiWidget->setOutlineEnabled(enabled);
+    });
+
+    postMenu->addSeparator();
     m_actionTonemap = postMenu->addAction("&Tone Mapping (ACES)");
     m_actionTonemap->setCheckable(true);
     m_actionTonemap->setStatusTip(

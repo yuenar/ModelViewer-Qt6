@@ -153,6 +153,7 @@ void RhiRenderer::initialize(QRhiCommandBuffer* cb) {
 
 void RhiRenderer::releaseResources() {
     destroyPipelines();
+    destroyBloomResources();
     destroyTextureSlots();
     destroySceneTarget();
     destroySkyboxGeometry();
@@ -1005,8 +1006,36 @@ QRhiShaderResourceBindings* RhiRenderer::srbForMesh(
     return variants[slot];
 }
 
-void RhiRenderer::setShadowMapResolution(int resolution) {
-    const int value = qBound(256, resolution, 4096);
+void RhiRenderer::setBloom(bool enabled, float intensity) {
+    const bool changed = (m_bloomEnabled != enabled);
+    m_bloomEnabled = enabled;
+    m_bloomIntensity = qBound(0.0f, intensity, 4.0f);
+    if (changed) {
+        updatePostState();
+    }
+}
+
+void RhiRenderer::setVignette(float strength) {
+    const bool enabled = strength > 0.001f;
+    const bool changed = (m_vignetteEnabled != enabled);
+    m_vignetteEnabled = enabled;
+    m_vignetteStrength = qBound(0.0f, strength, 1.0f);
+    if (changed) {
+        updatePostState();
+    }
+}
+
+void RhiRenderer::setOutline(bool enabled, float strength, float width) {
+    const bool changed = (m_outlineEnabled != enabled);
+    m_outlineEnabled = enabled;
+    m_outlineStrength = qBound(0.0f, strength, 1.0f);
+    m_outlineWidth = qBound(0.5f, width, 8.0f);
+    if (changed) {
+        updatePostState();
+    }
+}
+
+void RhiRenderer::setShadowMapResolution(int resolution) {    const int value = qBound(256, resolution, 4096);
     if (value == m_shadowResolution) {
         return;
     }
@@ -1139,6 +1168,8 @@ void RhiRenderer::createPostResources() {
         return;
     }
 
+    createBloomResources();
+
     m_postSrb = m_rhi->newShaderResourceBindings();
     m_postSrb->setBindings({
         QRhiShaderResourceBinding::uniformBuffer(
@@ -1151,6 +1182,10 @@ void RhiRenderer::createPostResources() {
         QRhiShaderResourceBinding::sampledTexture(
             2, QRhiShaderResourceBinding::FragmentStage, m_sceneDepth,
             m_sceneDepthSampler),
+        QRhiShaderResourceBinding::sampledTexture(
+            3, QRhiShaderResourceBinding::FragmentStage,
+            m_bloomColorA ? m_bloomColorA : m_sceneColor,
+            m_bloomSampler ? m_bloomSampler : m_sceneColorSampler),
     });
     m_postSrb->create();
 
@@ -1168,10 +1203,182 @@ void RhiRenderer::createPostResources() {
 }
 
 void RhiRenderer::destroyPostResources() {
+    destroyBloomResources();
     delete m_postPipeline;
     delete m_postSrb;
     m_postPipeline = nullptr;
     m_postSrb = nullptr;
+}
+
+void RhiRenderer::createBloomResources() {
+    destroyBloomResources();
+    if (!m_rhi || !m_sceneColor) {
+        return;
+    }
+    m_bloomSize = QSize(qMax(1, m_sceneSize.width() / 2),
+                        qMax(1, m_sceneSize.height() / 2));
+
+    const QRhiTexture::Format format =
+        m_sceneHdr ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8;
+    m_bloomColorA = m_rhi->newTexture(format, m_bloomSize, 1,
+                                      QRhiTexture::RenderTarget);
+    m_bloomColorB = m_rhi->newTexture(format, m_bloomSize, 1,
+                                      QRhiTexture::RenderTarget);
+    if (!m_bloomColorA->create() || !m_bloomColorB->create()) {
+        qWarning() << "Failed to create bloom textures";
+        destroyBloomResources();
+        return;
+    }
+
+    m_bloomSampler = m_rhi->newSampler(
+        QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
+        QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge);
+    m_bloomSampler->create();
+
+    m_bloomUBO = m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
+                                  sizeof(BloomUBOData));
+    m_bloomUBO->create();
+
+    QRhiColorAttachment bloomAttA(m_bloomColorA);
+    QRhiTextureRenderTargetDescription descA(bloomAttA);
+    m_bloomRtA = m_rhi->newTextureRenderTarget(descA);
+    m_bloomRpA = m_bloomRtA->newCompatibleRenderPassDescriptor();
+    m_bloomRtA->setRenderPassDescriptor(m_bloomRpA);
+    if (!m_bloomRtA->create()) {
+        destroyBloomResources();
+        return;
+    }
+
+    QRhiColorAttachment bloomAttB(m_bloomColorB);
+    QRhiTextureRenderTargetDescription descB(bloomAttB);
+    m_bloomRtB = m_rhi->newTextureRenderTarget(descB);
+    m_bloomRpB = m_bloomRtB->newCompatibleRenderPassDescriptor();
+    m_bloomRtB->setRenderPassDescriptor(m_bloomRpB);
+    if (!m_bloomRtB->create()) {
+        destroyBloomResources();
+        return;
+    }
+
+    auto makeSrb = [this](QRhiTexture* source,
+                          QRhiSampler* sampler) {
+        auto* srb = m_rhi->newShaderResourceBindings();
+        srb->setBindings({
+            QRhiShaderResourceBinding::uniformBuffer(
+                0, QRhiShaderResourceBinding::VertexStage |
+                       QRhiShaderResourceBinding::FragmentStage,
+                m_bloomUBO),
+            QRhiShaderResourceBinding::sampledTexture(
+                1, QRhiShaderResourceBinding::FragmentStage, source, sampler),
+        });
+        if (!srb->create()) {
+            delete srb;
+            return static_cast<QRhiShaderResourceBindings*>(nullptr);
+        }
+        return srb;
+    };
+
+    m_bloomBrightSrb = makeSrb(m_sceneColor, m_sceneColorSampler);
+    m_bloomBlurSrbA = makeSrb(m_bloomColorA, m_bloomSampler);
+    m_bloomBlurSrbB = makeSrb(m_bloomColorB, m_bloomSampler);
+    if (!m_bloomBrightSrb || !m_bloomBlurSrbA || !m_bloomBlurSrbB) {
+        destroyBloomResources();
+        return;
+    }
+
+    PipelineDesc brightDesc;
+    brightDesc.vertShader = ":/shaders/post.vert.qsb";
+    brightDesc.fragShader = ":/shaders/bloom_bright.frag.qsb";
+    brightDesc.layout = backgroundInputLayout();
+    brightDesc.srb = m_bloomBrightSrb;
+    brightDesc.depthTest = false;
+    brightDesc.depthWrite = false;
+    brightDesc.cull = QRhiGraphicsPipeline::None;
+    brightDesc.renderPass = m_bloomRpA;
+    brightDesc.sampleCount = 1;
+    m_bloomBrightPipeline = createPipeline(brightDesc);
+
+    PipelineDesc blurDesc = brightDesc;
+    blurDesc.fragShader = ":/shaders/bloom_blur.frag.qsb";
+    blurDesc.srb = m_bloomBlurSrbA;
+    blurDesc.renderPass = m_bloomRpB;
+    m_bloomBlurPipeline = createPipeline(blurDesc);
+}
+
+void RhiRenderer::destroyBloomResources() {
+    delete m_bloomBrightPipeline;
+    delete m_bloomBlurPipeline;
+    delete m_bloomBrightSrb;
+    delete m_bloomBlurSrbA;
+    delete m_bloomBlurSrbB;
+    delete m_bloomRtA;
+    delete m_bloomRtB;
+    delete m_bloomRpA;
+    delete m_bloomRpB;
+    delete m_bloomSampler;
+    delete m_bloomColorA;
+    delete m_bloomColorB;
+    delete m_bloomUBO;
+
+    m_bloomBrightPipeline = nullptr;
+    m_bloomBlurPipeline = nullptr;
+    m_bloomBrightSrb = nullptr;
+    m_bloomBlurSrbA = nullptr;
+    m_bloomBlurSrbB = nullptr;
+    m_bloomRtA = nullptr;
+    m_bloomRtB = nullptr;
+    m_bloomRpA = nullptr;
+    m_bloomRpB = nullptr;
+    m_bloomSampler = nullptr;
+    m_bloomColorA = nullptr;
+    m_bloomColorB = nullptr;
+    m_bloomUBO = nullptr;
+    m_bloomSize = QSize();
+}
+
+void RhiRenderer::drawBloomPasses(QRhiCommandBuffer* cb) {
+    if (!m_bloomEnabled || !m_bloomBrightPipeline || !m_bloomBlurPipeline ||
+        !m_bloomRtA || !m_bloomRtB || !m_postVBuf || m_bloomSize.isEmpty()) {
+        return;
+    }
+
+    const QSize size = m_bloomSize;
+    auto runPass = [&](QRhiTextureRenderTarget* rt,
+                       QRhiGraphicsPipeline* pipeline,
+                       QRhiShaderResourceBindings* srb,
+                       const BloomUBOData& data) {
+        auto* batch = m_rhi->nextResourceUpdateBatch();
+        batch->updateDynamicBuffer(m_bloomUBO, 0, sizeof(data), &data);
+        cb->beginPass(rt, QColor(), QRhiDepthStencilClearValue(1.0f, 0), batch);
+        cb->setGraphicsPipeline(pipeline);
+        cb->setShaderResources(srb);
+        cb->setViewport({0, 0, float(size.width()), float(size.height())});
+        cb->setScissor({0, 0, size.width(), size.height()});
+        const QRhiCommandBuffer::VertexInput binding(m_postVBuf, 0);
+        cb->setVertexInput(0, 1, &binding);
+        cb->draw(6);
+        cb->endPass();
+    };
+
+    BloomUBOData data{};
+    data.texelX = 1.0f / float(size.width());
+    data.texelY = 1.0f / float(size.height());
+    data.threshold = 0.8f;
+    data.intensity = 1.0f;
+    // 复用 padding0 作为 flipY，保证亮部提取与场景方向一致
+    data.padding0 = m_rhi->isYUpInNDC() ? 1.0f : 0.0f;
+
+    // 亮部提取：sceneColor → A
+    runPass(m_bloomRtA, m_bloomBrightPipeline, m_bloomBrightSrb, data);
+
+    // 水平模糊：A → B
+    data.dirX = 1.0f;
+    data.dirY = 0.0f;
+    runPass(m_bloomRtB, m_bloomBlurPipeline, m_bloomBlurSrbA, data);
+
+    // 垂直模糊：B → A
+    data.dirX = 0.0f;
+    data.dirY = 1.0f;
+    runPass(m_bloomRtA, m_bloomBlurPipeline, m_bloomBlurSrbB, data);
 }
 
 void RhiRenderer::drawPost(QRhiCommandBuffer* cb) {
@@ -2868,6 +3075,15 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         postData.aoEnabled = m_aoEnabled ? 1.0f : 0.0f;
         postData.exposure = m_exposure;
         postData.tonemapEnabled = m_tonemapEnabled ? 1.0f : 0.0f;
+        postData.bloomEnabled = m_bloomEnabled ? 1.0f : 0.0f;
+        postData.bloomIntensity = m_bloomIntensity;
+        postData.vignetteStrength =
+            m_vignetteEnabled ? m_vignetteStrength : 0.0f;
+        postData.outlineStrength = m_outlineEnabled ? m_outlineStrength : 0.0f;
+        postData.outlineWidth = m_outlineWidth;
+
+        // Bloom 需要额外的离屏 pass，必须在最终输出 pass 之前完成
+        drawBloomPasses(cb);
 
         auto* postBatch = m_rhi->nextResourceUpdateBatch();
         postBatch->updateDynamicBuffer(m_postUBO, 0, sizeof(postData), &postData);

@@ -183,6 +183,9 @@ void RhiWidget::initialize(QRhiCommandBuffer* cb) {
         m_renderer->setShadowMapResolution(m_shadowResolution);
         m_renderer->setShadowSoftness(m_shadowSoftness);
         m_renderer->setShadowDebugView(m_shadowDebug);
+        m_renderer->setBloom(m_bloomEnabled, m_bloomIntensity);
+        m_renderer->setVignette(m_vignetteEnabled ? m_vignetteStrength : 0.0f);
+        m_renderer->setOutline(m_outlineEnabled);
         m_renderer->setEnvironmentIntensity(m_envIntensity);
         m_renderer->setEnvironmentRotation(qDegreesToRadians(m_envRotationDeg));
         if (m_hasEnvironment) {
@@ -597,6 +600,38 @@ void RhiWidget::setShadowDebugView(bool enabled) {
     m_shadowDebug = enabled;
     if (m_renderer) {
         m_renderer->setShadowDebugView(enabled);
+    }
+    update();
+}
+
+void RhiWidget::setBloomEnabled(bool enabled) {
+    m_bloomEnabled = enabled;
+    if (m_renderer) {
+        m_renderer->setBloom(enabled, m_bloomIntensity);
+    }
+    update();
+}
+
+void RhiWidget::setBloomIntensity(float intensity) {
+    m_bloomIntensity = qBound(0.0f, intensity, 4.0f);
+    if (m_renderer) {
+        m_renderer->setBloom(m_bloomEnabled, m_bloomIntensity);
+    }
+    update();
+}
+
+void RhiWidget::setVignetteEnabled(bool enabled) {
+    m_vignetteEnabled = enabled;
+    if (m_renderer) {
+        m_renderer->setVignette(enabled ? m_vignetteStrength : 0.0f);
+    }
+    update();
+}
+
+void RhiWidget::setOutlineEnabled(bool enabled) {
+    m_outlineEnabled = enabled;
+    if (m_renderer) {
+        m_renderer->setOutline(enabled);
     }
     update();
 }

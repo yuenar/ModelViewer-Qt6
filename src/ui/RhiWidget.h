@@ -75,6 +75,15 @@ class RhiWidget : public QRhiWidget {
   void setShadowDebugView(bool enabled);
   bool isShadowDebugView() const { return m_shadowDebug; }
 
+  // ── 后处理效果 ───────────────────────────────────────────
+  void setBloomEnabled(bool enabled);
+  bool isBloomEnabled() const { return m_bloomEnabled; }
+  void setBloomIntensity(float intensity);
+  void setVignetteEnabled(bool enabled);
+  bool isVignetteEnabled() const { return m_vignetteEnabled; }
+  void setOutlineEnabled(bool enabled);
+  bool isOutlineEnabled() const { return m_outlineEnabled; }
+
   void setBackgroundColors(const QVector3D& topColor, const QVector3D& botColor);
   QVector3D backgroundTopColor() const { return m_bgTopColor; }
   QVector3D backgroundBottomColor() const { return m_bgBotColor; }
@@ -242,6 +251,11 @@ class RhiWidget : public QRhiWidget {
   int m_shadowResolution = 2048;
   float m_shadowSoftness = 1.0f;
   bool m_shadowDebug = false;
+  bool m_bloomEnabled = false;
+  float m_bloomIntensity = 0.6f;
+  bool m_vignetteEnabled = false;
+  float m_vignetteStrength = 0.35f;
+  bool m_outlineEnabled = false;
   QVector<RhiMesh*> m_meshes;
   BoundingBox m_sceneBbox;
   QString m_sourceLabel;

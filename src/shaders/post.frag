@@ -16,10 +16,19 @@ layout(std140, binding = 0) uniform PostUBO {
     float exposure;
     float tonemapEnabled;  // > 0.5: ACES 色调映射 + sRGB 编码
     float padding1;
+    float bloomEnabled;
+    float bloomIntensity;
+    float vignetteStrength;
+    float outlineStrength;
+    float outlineWidth;
+    float padding2;
+    float padding3;
+    float padding4;
 };
 
 layout(binding = 1) uniform sampler2D sceneColor;
 layout(binding = 2) uniform sampler2D sceneDepth;
+layout(binding = 3) uniform sampler2D bloomColor;
 
 /// ACES 电影级色调映射近似（Narkowicz 拟合）
 ///
@@ -122,8 +131,34 @@ void main() {
 
     color *= exposure;
 
+    // Bloom：在曝光后、色调映射前叠加（纹理与输出屏幕同向）
+    if (bloomEnabled > 0.5) {
+        vec2 screenUv = vPos * 0.5 + 0.5;
+        color += texture(bloomColor, screenUv).rgb * bloomIntensity;
+    }
+
     if (fxaaEnabled > 0.5) {
         color = applyFxaa(uv, color);
+    }
+
+    // 暗角
+    if (vignetteStrength > 0.001) {
+        float d = length(uv - 0.5) * 1.41421356;
+        float v = smoothstep(1.0, 0.25, d);
+        color *= mix(1.0, v, vignetteStrength);
+    }
+
+    // 深度描边：邻域深度突变处压暗
+    if (outlineStrength > 0.001) {
+        vec2 px = texelSize * outlineWidth;
+        float dc = texture(sceneDepth, uv).r;
+        float edge = abs(texture(sceneDepth, uv + vec2(px.x, 0.0)).r - dc) +
+                     abs(texture(sceneDepth, uv - vec2(px.x, 0.0)).r - dc) +
+                     abs(texture(sceneDepth, uv + vec2(0.0, px.y)).r - dc) +
+                     abs(texture(sceneDepth, uv - vec2(0.0, px.y)).r - dc);
+        if (edge > 0.002) {
+            color = mix(color, vec3(0.0), outlineStrength);
+        }
     }
 
     if (tonemapEnabled > 0.5) {

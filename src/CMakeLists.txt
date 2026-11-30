@@ -38,6 +38,8 @@ set(MODELVIEWER_SHADER_FILES
     shaders/splitScreen.frag
     shaders/post.vert
     shaders/post.frag
+    shaders/bloom_bright.frag
+    shaders/bloom_blur.frag
     shaders/axis.vert
     shaders/axis.frag
 )

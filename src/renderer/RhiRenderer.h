@@ -107,7 +107,7 @@ struct alignas(16) ShadowUBOData {
   float shadowBias[16];
 };
 
-/// @brief 后处理参数（FXAA / 深度 AO / 色调映射）
+/// @brief 后处理参数（FXAA / 深度 AO / 色调映射 / Bloom / 暗角 / 描边）
 struct alignas(16) PostUBOData {
   float texelX;
   float texelY;
@@ -120,6 +120,26 @@ struct alignas(16) PostUBOData {
   float aoEnabled;
   float exposure;
   float tonemapEnabled;  ///< 1 启用 ACES 色调映射 + 线性→sRGB 编码
+  float padding1;
+  float bloomEnabled;
+  float bloomIntensity;
+  float vignetteStrength;
+  float outlineStrength;
+  float outlineWidth;    ///< 描边采样宽度（像素）
+  float padding2;
+  float padding3;
+  float padding4;
+};
+
+/// @brief Bloom 亮部提取 / 模糊参数
+struct alignas(16) BloomUBOData {
+  float texelX;
+  float texelY;
+  float threshold;
+  float intensity;
+  float dirX;
+  float dirY;
+  float padding0;
   float padding1;
 };
 
@@ -331,8 +351,18 @@ class RhiRenderer {
   bool isFxaaEnabled() const { return m_fxaaEnabled; }
   bool isAoEnabled() const { return m_aoEnabled; }
   bool isPostEnabled() const {
-    return m_fxaaEnabled || m_aoEnabled || m_tonemapEnabled;
+    return m_fxaaEnabled || m_aoEnabled || m_tonemapEnabled ||
+           m_bloomEnabled || m_vignetteEnabled || m_outlineEnabled;
   }
+
+  /// @brief Bloom 开关与强度
+  void setBloom(bool enabled, float intensity = 0.6f);
+  bool isBloomEnabled() const { return m_bloomEnabled; }
+  /// @brief 暗角强度（0 关闭）
+  void setVignette(float strength);
+  /// @brief 深度描边开关与强度（width 为像素）
+  void setOutline(bool enabled, float strength = 0.6f, float width = 1.5f);
+  bool isOutlineEnabled() const { return m_outlineEnabled; }
 
   void render(QRhiCommandBuffer* cb,
               const QVector<RhiMesh*>& meshes,
@@ -384,6 +414,10 @@ class RhiRenderer {
   void createPostResources();
   void destroyPostResources();
   void drawPost(QRhiCommandBuffer* cb);
+  /// @brief Bloom：亮部提取 + 水平/垂直高斯模糊（在最终 post pass 之前）
+  void drawBloomPasses(QRhiCommandBuffer* cb);
+  void createBloomResources();
+  void destroyBloomResources();
 
   /// @brief 后处理状态变化后重建管线与离屏目标
   void updatePostState();
@@ -648,6 +682,29 @@ class RhiRenderer {
   QRhiBuffer* m_postVBuf = nullptr;
   QRhiGraphicsPipeline* m_postPipeline = nullptr;
   QRhiShaderResourceBindings* m_postSrb = nullptr;
+
+  // ── Bloom（半分辨率两级模糊）────────────────────────────
+  bool m_bloomEnabled = false;
+  float m_bloomIntensity = 0.6f;
+  bool m_vignetteEnabled = false;
+  float m_vignetteStrength = 0.35f;
+  bool m_outlineEnabled = false;
+  float m_outlineStrength = 0.6f;
+  float m_outlineWidth = 1.5f;
+  QSize m_bloomSize;
+  QRhiBuffer* m_bloomUBO = nullptr;
+  QRhiTexture* m_bloomColorA = nullptr;
+  QRhiTexture* m_bloomColorB = nullptr;
+  QRhiTextureRenderTarget* m_bloomRtA = nullptr;
+  QRhiTextureRenderTarget* m_bloomRtB = nullptr;
+  QRhiRenderPassDescriptor* m_bloomRpA = nullptr;
+  QRhiRenderPassDescriptor* m_bloomRpB = nullptr;
+  QRhiSampler* m_bloomSampler = nullptr;
+  QRhiGraphicsPipeline* m_bloomBrightPipeline = nullptr;
+  QRhiShaderResourceBindings* m_bloomBrightSrb = nullptr;
+  QRhiGraphicsPipeline* m_bloomBlurPipeline = nullptr;
+  QRhiShaderResourceBindings* m_bloomBlurSrbA = nullptr;
+  QRhiShaderResourceBindings* m_bloomBlurSrbB = nullptr;
   QRhiRenderPassDescriptor* m_pipelineRp = nullptr;  ///< 场景管线使用的渲染通道
 
   // ── 裁剪平面 ──────────────────────────────────────────────
