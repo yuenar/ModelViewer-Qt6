@@ -31,6 +31,7 @@
 #include <QGroupBox>
 #include <QHash>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QJsonArray>
@@ -38,7 +39,6 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -51,14 +51,18 @@
 #include <QSignalBlocker>
 #include <QStatusBar>
 #include <QStringList>
+#include <QStyle>
 #include <QTabWidget>
 #include <QTimer>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
 #include <QUndoCommand>
 #include <QUndoStack>
 #include <QVBoxLayout>
 #include <QtConcurrent>
 #include <QtMath>
 #include <algorithm>
+#include <functional>
 
 namespace {
 
@@ -81,6 +85,38 @@ class TransformCommand : public QUndoCommand {
   int m_index = -1;
   MainWindow::MeshParams m_old;
   MainWindow::MeshParams m_new;
+};
+
+/// @brief 场景节点（父级）变换撤销命令
+class NodeTransformCommand : public QUndoCommand {
+ public:
+  NodeTransformCommand(MainWindow* window, int node,
+                       const MainWindow::MeshParams& oldParams,
+                       const MainWindow::MeshParams& newParams)
+      : m_window(window), m_node(node),
+        m_old(oldParams), m_new(newParams) {
+    setText("Transform Node");
+  }
+
+  void undo() override { m_window->applyNodeParams(m_node, m_old); }
+  void redo() override { m_window->applyNodeParams(m_node, m_new); }
+
+ private:
+  MainWindow* m_window = nullptr;
+  int m_node = -1;
+  MainWindow::MeshParams m_old;
+  MainWindow::MeshParams m_new;
+};
+
+/// @brief 树行类型（节点 / 网格叶）
+enum TreeItemRole {
+  TreeItemTypeRole = Qt::UserRole,
+  TreeItemIndexRole = Qt::UserRole + 1,
+};
+
+enum TreeItemType {
+  TreeItemNode = 0,
+  TreeItemMesh = 1,
 };
 
 }  // namespace
@@ -345,6 +381,8 @@ void MainWindow::loadDocumentState(int index) {
     m_paramsSource = doc.paramsSource;
     m_meshParams = doc.params;
     m_committedParams = doc.committed;
+    m_nodeCommittedParams.clear();
+    m_selectedNode = -1;
     m_undoStack = doc.undoStack;
 }
 
@@ -963,9 +1001,16 @@ void MainWindow::setupObjectDock() {
     auto* panel = new QWidget(dock);
     auto* layout = new QVBoxLayout(panel);
 
-    m_objectList = new QListWidget(panel);
-    m_objectList->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    layout->addWidget(m_objectList, 1);
+    m_objectSearch = new QLineEdit(panel);
+    m_objectSearch->setPlaceholderText("Filter objects...");
+    m_objectSearch->setClearButtonEnabled(true);
+    layout->addWidget(m_objectSearch);
+
+    m_objectTree = new QTreeWidget(panel);
+    m_objectTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_objectTree->setHeaderHidden(true);
+    m_objectTree->setUniformRowHeights(true);
+    layout->addWidget(m_objectTree, 1);
 
     auto* buttonRow = new QHBoxLayout();
     auto* showAllButton = new QPushButton("Show All", panel);
@@ -984,6 +1029,15 @@ void MainWindow::setupObjectDock() {
     selectedRow->addWidget(hideSelectedButton);
     selectedRow->addWidget(colorButton);
     layout->addLayout(selectedRow);
+
+    auto* isolateRow = new QHBoxLayout();
+    auto* isolateButton = new QPushButton("Isolate", panel);
+    auto* chainButton = new QPushButton("Parent Chain", panel);
+    auto* restoreButton = new QPushButton("Restore All", panel);
+    isolateRow->addWidget(isolateButton);
+    isolateRow->addWidget(chainButton);
+    isolateRow->addWidget(restoreButton);
+    layout->addLayout(isolateRow);
 
     auto* editRow = new QHBoxLayout();
     auto* duplicateButton = new QPushButton("Duplicate", panel);
@@ -1043,10 +1097,12 @@ void MainWindow::setupObjectDock() {
     auto* resetTransformButton = new QPushButton("Reset Transform", panel);
     layout->addWidget(resetTransformButton);
 
-    connect(m_objectList, &QListWidget::itemSelectionChanged,
+    connect(m_objectTree, &QTreeWidget::itemSelectionChanged,
             this, &MainWindow::onObjectSelectionChanged);
-    connect(m_objectList, &QListWidget::itemChanged,
+    connect(m_objectTree, &QTreeWidget::itemChanged,
             this, &MainWindow::onObjectItemChanged);
+    connect(m_objectSearch, &QLineEdit::textChanged,
+            this, &MainWindow::onObjectSearchChanged);
     connect(showAllButton, &QPushButton::clicked, this, &MainWindow::onShowAllObjects);
     connect(hideAllButton, &QPushButton::clicked, this, &MainWindow::onHideAllObjects);
     connect(swapButton, &QPushButton::clicked, this, &MainWindow::onSwapVisibility);
@@ -1058,6 +1114,12 @@ void MainWindow::setupObjectDock() {
     });
     connect(colorButton, &QPushButton::clicked, this,
             &MainWindow::onColorSelectedObjects);
+    connect(isolateButton, &QPushButton::clicked, this,
+            &MainWindow::onIsolateSelection);
+    connect(chainButton, &QPushButton::clicked, this,
+            &MainWindow::onShowParentChain);
+    connect(restoreButton, &QPushButton::clicked, this,
+            &MainWindow::onShowAllObjects);
     connect(duplicateButton, &QPushButton::clicked, this,
             &MainWindow::onDuplicateObject);
     connect(renameButton, &QPushButton::clicked, this,
@@ -1074,7 +1136,7 @@ void MainWindow::setupObjectDock() {
 }
 
 void MainWindow::refreshObjectList() {
-    if (!m_rhiWidget || !m_objectList || m_updatingObjectUi) {
+    if (!m_rhiWidget || !m_objectTree || m_updatingObjectUi) {
         return;
     }
 
@@ -1087,6 +1149,8 @@ void MainWindow::refreshObjectList() {
             m_meshParams.append(MeshParams());
         }
         m_committedParams = m_meshParams;
+        m_nodeCommittedParams.clear();
+        m_selectedNode = -1;
         m_undoStack->clear();
         m_objectStamps.clear();
         m_lastObjectSnapshots.clear();
@@ -1101,59 +1165,202 @@ void MainWindow::refreshObjectList() {
     }
 
     m_updatingObjectUi = true;
-    m_objectList->clear();
+    m_objectTree->clear();
+
+    const int nodeCount = m_rhiWidget->sceneNodeCount();
+    QVector<QTreeWidgetItem*> nodeItems(nodeCount, nullptr);
+    const QIcon nodeIcon = style()->standardIcon(QStyle::SP_DirIcon);
+    const QIcon meshIcon = style()->standardIcon(QStyle::SP_FileIcon);
+
+    for (int node = 0; node < nodeCount; ++node) {
+        auto* item = new QTreeWidgetItem();
+        item->setText(0, m_rhiWidget->sceneNodeName(node));
+        item->setIcon(0, nodeIcon);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setData(0, TreeItemTypeRole, TreeItemNode);
+        item->setData(0, TreeItemIndexRole, node);
+        const int state = m_rhiWidget->sceneNodeVisibleState(node);
+        item->setCheckState(0, state == 1   ? Qt::Checked
+                               : state == 0 ? Qt::Unchecked
+                                            : Qt::PartiallyChecked);
+
+        const int parent = m_rhiWidget->sceneNodeParent(node);
+        if (parent >= 0 && parent < nodeItems.size() && nodeItems[parent]) {
+            nodeItems[parent]->addChild(item);
+        } else {
+            m_objectTree->addTopLevelItem(item);
+        }
+        nodeItems[node] = item;
+    }
 
     for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
-        auto* item = new QListWidgetItem(m_rhiWidget->meshName(i), m_objectList);
+        auto* item = new QTreeWidgetItem();
+        item->setText(0, m_rhiWidget->meshName(i));
+        item->setIcon(0, meshIcon);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(m_rhiWidget->isMeshVisible(i) ? Qt::Checked : Qt::Unchecked);
-        item->setData(Qt::UserRole, i);
-    }
-
-    const QVector<int> selected = m_rhiWidget->selectedMeshes();
-    for (int i = 0; i < m_objectList->count(); ++i) {
-        QListWidgetItem* item = m_objectList->item(i);
-        const int index = item->data(Qt::UserRole).toInt();
-        if (selected.contains(index)) {
-            item->setSelected(true);
+        item->setData(0, TreeItemTypeRole, TreeItemMesh);
+        item->setData(0, TreeItemIndexRole, i);
+        item->setCheckState(0, m_rhiWidget->isMeshVisible(i) ? Qt::Checked
+                                                             : Qt::Unchecked);
+        const int node = m_rhiWidget->meshLeafNode(i);
+        if (node >= 0 && node < nodeItems.size() && nodeItems[node]) {
+            nodeItems[node]->addChild(item);
+        } else {
+            m_objectTree->addTopLevelItem(item);
         }
-    }
-    const int primary = m_rhiWidget->selectedMesh();
-    if (primary >= 0 && primary < m_objectList->count()) {
-        m_objectList->setCurrentItem(m_objectList->item(primary),
-                                     QItemSelectionModel::NoUpdate);
     }
     m_updatingObjectUi = false;
 
-    updateTransformUi();
+    m_objectTree->expandAll();
+    if (m_objectSearch && !m_objectSearch->text().isEmpty()) {
+        applyObjectFilter(m_objectSearch->text());
+    }
+    syncObjectSelectionFromView();
 }
 
 void MainWindow::syncObjectSelectionFromView() {
-    if (!m_objectList || !m_rhiWidget) {
+    if (!m_objectTree || !m_rhiWidget) {
         return;
     }
     const QVector<int> selected = m_rhiWidget->selectedMeshes();
-    const int primary = m_rhiWidget->selectedMesh();
 
     m_updatingObjectUi = true;
-    for (int i = 0; i < m_objectList->count(); ++i) {
-        QListWidgetItem* item = m_objectList->item(i);
-        const int index = item->data(Qt::UserRole).toInt();
-        item->setSelected(selected.contains(index));
+
+    QVector<bool> covered(m_rhiWidget->meshCount(), false);
+    std::function<void(QTreeWidgetItem*)> mark =
+        [&](QTreeWidgetItem* item) {
+            const int type = item->data(0, TreeItemTypeRole).toInt();
+            if (type == TreeItemNode) {
+                const int node = item->data(0, TreeItemIndexRole).toInt();
+                const QVector<int> meshes = m_rhiWidget->sceneNodeMeshes(node);
+                bool allSelected = !meshes.isEmpty();
+                for (int index : meshes) {
+                    if (!selected.contains(index)) {
+                        allSelected = false;
+                        break;
+                    }
+                }
+                if (allSelected) {
+                    item->setSelected(true);
+                    for (int index : meshes) {
+                        covered[index] = true;
+                    }
+                    return;  // 子树已被父节点覆盖，不再下探
+                }
+                item->setSelected(false);
+                for (int child = 0; child < item->childCount(); ++child) {
+                    mark(item->child(child));
+                }
+                return;
+            }
+
+            const int index = item->data(0, TreeItemIndexRole).toInt();
+            const bool isSelected =
+                index >= 0 && index < covered.size() &&
+                selected.contains(index) && !covered[index];
+            item->setSelected(isSelected);
+            if (isSelected) {
+                covered[index] = true;
+            }
+        };
+
+    for (int i = 0; i < m_objectTree->topLevelItemCount(); ++i) {
+        mark(m_objectTree->topLevelItem(i));
     }
-    if (primary >= 0 && primary < m_objectList->count()) {
-        m_objectList->setCurrentItem(m_objectList->item(primary),
-                                     QItemSelectionModel::NoUpdate);
+
+    const QList<QTreeWidgetItem*> items = m_objectTree->selectedItems();
+    m_selectedNode = -1;
+    if (items.size() == 1 &&
+        items.first()->data(0, TreeItemTypeRole).toInt() == TreeItemNode) {
+        m_selectedNode = items.first()->data(0, TreeItemIndexRole).toInt();
     }
     m_updatingObjectUi = false;
     updateTransformUi();
 }
 
+QVector<int> MainWindow::treeSelectionMeshIndices() const {
+    QVector<int> result;
+    if (!m_objectTree || !m_rhiWidget) {
+        return result;
+    }
+    for (QTreeWidgetItem* item : m_objectTree->selectedItems()) {
+        const int type = item->data(0, TreeItemTypeRole).toInt();
+        const int index = item->data(0, TreeItemIndexRole).toInt();
+        if (type == TreeItemNode) {
+            for (int mesh : m_rhiWidget->sceneNodeMeshes(index)) {
+                if (!result.contains(mesh)) {
+                    result.append(mesh);
+                }
+            }
+        } else if (index >= 0 && !result.contains(index)) {
+            result.append(index);
+        }
+    }
+    std::sort(result.begin(), result.end());
+    return result;
+}
+
+void MainWindow::onObjectSearchChanged(const QString& text) {
+    applyObjectFilter(text);
+}
+
+void MainWindow::applyObjectFilter(const QString& text) {
+    if (!m_objectTree) {
+        return;
+    }
+    const QString needle = text.trimmed();
+    std::function<bool(QTreeWidgetItem*)> filter =
+        [&](QTreeWidgetItem* item) {
+            const bool selfMatch =
+                needle.isEmpty() ||
+                item->text(0).contains(needle, Qt::CaseInsensitive);
+            bool childMatch = false;
+            for (int i = 0; i < item->childCount(); ++i) {
+                if (filter(item->child(i))) {
+                    childMatch = true;
+                }
+            }
+            const bool show = selfMatch || childMatch;
+            item->setHidden(!show);
+            if (childMatch && !needle.isEmpty()) {
+                item->setExpanded(true);
+            }
+            return show;
+        };
+    for (int i = 0; i < m_objectTree->topLevelItemCount(); ++i) {
+        filter(m_objectTree->topLevelItem(i));
+    }
+}
+
 void MainWindow::updateTransformUi() {
-    const int row = m_rhiWidget ? m_rhiWidget->selectedMesh() : -1;
-    const bool valid = (row >= 0 && row < m_meshParams.size());
+    if (!m_rhiWidget) {
+        return;
+    }
 
     m_updatingObjectUi = true;
+    if (m_selectedNode >= 0) {
+        if (!m_nodeCommittedParams.contains(m_selectedNode)) {
+            m_nodeCommittedParams.insert(
+                m_selectedNode,
+                decomposeParams(m_rhiWidget->sceneNodeTransform(m_selectedNode)));
+        }
+        const MeshParams params =
+            decomposeParams(m_rhiWidget->sceneNodeTransform(m_selectedNode));
+        for (int i = 0; i < 3; ++i) {
+            m_translateSpin[i]->setValue(params.translate[i]);
+            m_rotateSpin[i]->setValue(params.rotate[i]);
+            m_scaleSpin[i]->setValue(params.scale[i]);
+        }
+        m_objectLabel->setText(
+            QString("Node: %1 (%2 objects)")
+                .arg(m_rhiWidget->sceneNodeName(m_selectedNode))
+                .arg(m_rhiWidget->sceneNodeMeshes(m_selectedNode).size()));
+        m_updatingObjectUi = false;
+        return;
+    }
+
+    const int row = m_rhiWidget->selectedMesh();
+    const bool valid = (row >= 0 && row < m_meshParams.size());
     if (valid) {
         const MeshParams& params = m_meshParams[row];
         for (int i = 0; i < 3; ++i) {
@@ -1189,13 +1396,16 @@ void MainWindow::syncMeshParams() {
 }
 
 void MainWindow::onObjectSelectionChanged() {
-    if (m_updatingObjectUi || !m_objectList) {
+    if (m_updatingObjectUi || !m_objectTree || !m_rhiWidget) {
         return;
     }
-    QVector<int> indices;
-    const QList<QListWidgetItem*> items = m_objectList->selectedItems();
-    for (QListWidgetItem* item : items) {
-        indices.append(item->data(Qt::UserRole).toInt());
+
+    const QVector<int> indices = treeSelectionMeshIndices();
+    const QList<QTreeWidgetItem*> items = m_objectTree->selectedItems();
+    m_selectedNode = -1;
+    if (items.size() == 1 &&
+        items.first()->data(0, TreeItemTypeRole).toInt() == TreeItemNode) {
+        m_selectedNode = items.first()->data(0, TreeItemIndexRole).toInt();
     }
 
     m_updatingObjectUi = true;
@@ -1204,21 +1414,50 @@ void MainWindow::onObjectSelectionChanged() {
     updateTransformUi();
 }
 
-void MainWindow::onObjectItemChanged(QListWidgetItem* item) {
-    if (m_updatingObjectUi || !item) {
+void MainWindow::onObjectItemChanged(QTreeWidgetItem* item, int column) {
+    Q_UNUSED(column);
+    if (m_updatingObjectUi || !item || !m_rhiWidget) {
         return;
     }
-    const int index = item->data(Qt::UserRole).toInt();
+    const int type = item->data(0, TreeItemTypeRole).toInt();
+    const int index = item->data(0, TreeItemIndexRole).toInt();
+    const bool checked = item->checkState(0) != Qt::Unchecked;
+
     m_updatingObjectUi = true;
-    m_rhiWidget->setMeshVisible(index, item->checkState() == Qt::Checked);
+    if (type == TreeItemNode) {
+        m_rhiWidget->setSceneNodeVisible(index, checked);
+    } else {
+        m_rhiWidget->setMeshVisible(index, checked);
+    }
     m_updatingObjectUi = false;
-    updateTransformUi();
+    refreshObjectList();
 }
 
 void MainWindow::onTransformChanged() {
     if (m_updatingObjectUi || !m_rhiWidget) {
         return;
     }
+
+    if (m_selectedNode >= 0) {
+        MeshParams params;
+        for (int i = 0; i < 3; ++i) {
+            params.translate[i] = float(m_translateSpin[i]->value());
+            params.rotate[i] = float(m_rotateSpin[i]->value());
+            params.scale[i] = float(m_scaleSpin[i]->value());
+        }
+        QMatrix4x4 transform;
+        transform.translate(params.translate);
+        transform.rotate(params.rotate.x(), 1, 0, 0);
+        transform.rotate(params.rotate.y(), 0, 1, 0);
+        transform.rotate(params.rotate.z(), 0, 0, 1);
+        transform.scale(params.scale);
+
+        m_updatingObjectUi = true;
+        m_rhiWidget->setSceneNodeTransform(m_selectedNode, transform);
+        m_updatingObjectUi = false;
+        return;
+    }
+
     const int row = m_rhiWidget->selectedMesh();
     if (row < 0 || row >= m_meshParams.size()) {
         return;
@@ -1248,6 +1487,24 @@ void MainWindow::onTransformCommitted() {
     if (m_updatingObjectUi || !m_rhiWidget) {
         return;
     }
+
+    if (m_selectedNode >= 0) {
+        const MeshParams newParams =
+            decomposeParams(m_rhiWidget->sceneNodeTransform(m_selectedNode));
+        if (!m_nodeCommittedParams.contains(m_selectedNode)) {
+            m_nodeCommittedParams.insert(m_selectedNode, newParams);
+            return;
+        }
+        const MeshParams oldParams = m_nodeCommittedParams.value(m_selectedNode);
+        if (oldParams == newParams) {
+            return;
+        }
+        m_nodeCommittedParams[m_selectedNode] = newParams;
+        m_undoStack->push(
+            new NodeTransformCommand(this, m_selectedNode, oldParams, newParams));
+        return;
+    }
+
     const int row = m_rhiWidget->selectedMesh();
     if (row < 0 || row >= m_meshParams.size()) {
         return;
@@ -1293,10 +1550,39 @@ void MainWindow::applyMeshParams(int index, const MeshParams& params) {
     syncObjectSelectionFromView();
 }
 
+void MainWindow::applyNodeParams(int node, const MeshParams& params) {
+    if (!m_rhiWidget || node < 0 || node >= m_rhiWidget->sceneNodeCount()) {
+        return;
+    }
+
+    QMatrix4x4 transform;
+    transform.translate(params.translate);
+    transform.rotate(params.rotate.x(), 1, 0, 0);
+    transform.rotate(params.rotate.y(), 0, 1, 0);
+    transform.rotate(params.rotate.z(), 0, 0, 1);
+    transform.scale(params.scale);
+
+    m_updatingObjectUi = true;
+    m_rhiWidget->setSceneNodeTransform(node, transform);
+    m_updatingObjectUi = false;
+    m_nodeCommittedParams[node] = params;
+    updateTransformUi();
+}
+
 void MainWindow::onResetTransform() {
     if (!m_rhiWidget) {
         return;
     }
+
+    if (m_selectedNode >= 0) {
+        m_updatingObjectUi = true;
+        m_rhiWidget->resetSceneNodeTransform(m_selectedNode);
+        m_updatingObjectUi = false;
+        m_nodeCommittedParams[m_selectedNode] = MeshParams();
+        updateTransformUi();
+        return;
+    }
+
     const QVector<int> selection = m_rhiWidget->selectedMeshes();
     if (selection.isEmpty()) {
         return;
@@ -1383,6 +1669,59 @@ void MainWindow::onColorSelectedObjects() {
     }
     statusBar()->showMessage(
         QString("Color applied to %1 object(s)").arg(selection.size()), 2000);
+}
+
+void MainWindow::onIsolateSelection() {
+    if (!m_rhiWidget) {
+        return;
+    }
+    const QVector<int> keep = m_rhiWidget->selectedMeshes();
+    if (keep.isEmpty()) {
+        statusBar()->showMessage("Select an object first", 2000);
+        return;
+    }
+    for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
+        m_rhiWidget->setMeshVisible(i, keep.contains(i));
+    }
+    refreshObjectList();
+    statusBar()->showMessage(
+        QString("Isolated %1 object(s)").arg(keep.size()), 2000);
+}
+
+void MainWindow::onShowParentChain() {
+    if (!m_rhiWidget || !m_objectTree) {
+        return;
+    }
+
+    QVector<int> keep;
+    for (QTreeWidgetItem* item : m_objectTree->selectedItems()) {
+        const int type = item->data(0, TreeItemTypeRole).toInt();
+        const int index = item->data(0, TreeItemIndexRole).toInt();
+        const int leaf =
+            (type == TreeItemNode) ? index : m_rhiWidget->meshLeafNode(index);
+        if (leaf < 0) {
+            continue;
+        }
+        for (int node = leaf; node >= 0;
+             node = m_rhiWidget->sceneNodeParent(node)) {
+            for (int mesh : m_rhiWidget->sceneNodeDirectMeshes(node)) {
+                if (!keep.contains(mesh)) {
+                    keep.append(mesh);
+                }
+            }
+        }
+    }
+
+    if (keep.isEmpty()) {
+        statusBar()->showMessage("Select an object first", 2000);
+        return;
+    }
+    for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
+        m_rhiWidget->setMeshVisible(i, keep.contains(i));
+    }
+    refreshObjectList();
+    statusBar()->showMessage(
+        QString("Showing parent chain with %1 object(s)").arg(keep.size()), 2000);
 }
 
 void MainWindow::onDuplicateObject() {
@@ -1737,6 +2076,20 @@ QJsonObject MainWindow::captureSceneState() const {
     }
     root.insert("objects", objects);
 
+    // 场景层级节点局部变换（旧文件缺省时按单位阵处理）
+    QJsonArray nodeTransforms;
+    for (int node = 0; node < m_rhiWidget->sceneNodeCount(); ++node) {
+        const QMatrix4x4 transform = m_rhiWidget->sceneNodeTransform(node);
+        QJsonArray matrix;
+        for (int row = 0; row < 4; ++row) {
+            for (int column = 0; column < 4; ++column) {
+                matrix.append(transform(row, column));
+            }
+        }
+        nodeTransforms.append(matrix);
+    }
+    root.insert("nodeTransforms", nodeTransforms);
+
     return root;
 }
 
@@ -1832,6 +2185,25 @@ bool MainWindow::applySceneState(const QJsonObject& root, QString* errorMessage)
 
     const QJsonArray objects = root.value("objects").toArray();
 
+    const QJsonArray nodeTransforms = root.value("nodeTransforms").toArray();
+    if (nodeTransforms.size() == m_rhiWidget->sceneNodeCount()) {
+        for (int node = 0; node < nodeTransforms.size(); ++node) {
+            const QJsonArray matrix = nodeTransforms[node].toArray();
+            if (matrix.size() != 16) {
+                continue;
+            }
+            QMatrix4x4 transform;
+            for (int row = 0; row < 4; ++row) {
+                for (int column = 0; column < 4; ++column) {
+                    transform(row, column) =
+                        float(matrix[row * 4 + column].toDouble());
+                }
+            }
+            m_rhiWidget->setSceneNodeTransform(node, transform);
+        }
+        m_nodeCommittedParams.clear();
+    }
+
     // 优先按对象名匹配，找不到时退回索引（便于不同文档间同步）
     QHash<QString, int> nameToIndex;
     for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
@@ -1926,6 +2298,8 @@ bool MainWindow::applySceneState(const QJsonObject& root, QString* errorMessage)
         m_meshParams[i] = decomposeParams(m_rhiWidget->meshTransform(i));
     }
     m_committedParams = m_meshParams;
+    m_nodeCommittedParams.clear();
+    m_selectedNode = -1;
     m_undoStack->clear();
     m_rhiWidget->recordViewState();
 

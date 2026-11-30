@@ -310,6 +310,11 @@ void RhiWidget::setCPUMeshes(const QVector<CpuMesh>& meshes, const QString& labe
         m_sceneBbox.expand(cpuMesh.bbox);
     }
 
+    // 每个网格初始局部位移为单位阵，层级变换由节点树提供
+    m_meshLocalTransforms.clear();
+    m_meshLocalTransforms.resize(m_meshes.size(), QMatrix4x4());
+    rebuildSceneHierarchy();
+
     if (!meshes.isEmpty()) {
         m_material.diffuse = meshes.first().baseColor;
     }
@@ -383,7 +388,10 @@ QMatrix4x4 RhiWidget::meshTransform(int index) const {
     if (index < 0 || index >= m_meshes.size() || !m_meshes[index]) {
         return QMatrix4x4();
     }
-    return m_meshes[index]->transform();
+    if (index < m_meshLocalTransforms.size()) {
+        return m_meshLocalTransforms[index];
+    }
+    return QMatrix4x4();
 }
 
 void RhiWidget::setMeshTransform(int index, const QMatrix4x4& transform) {
@@ -391,14 +399,13 @@ void RhiWidget::setMeshTransform(int index, const QMatrix4x4& transform) {
         return;
     }
 
-    m_meshes[index]->setTransform(transform);
-
-    m_sceneBbox = BoundingBox();
-    for (const RhiMesh* mesh : m_meshes) {
-        if (mesh) {
-            m_sceneBbox.expand(mesh->cpuMesh().bbox);
-        }
+    if (m_meshLocalTransforms.size() != m_meshes.size()) {
+        m_meshLocalTransforms.resize(m_meshes.size(), QMatrix4x4());
     }
+    m_meshLocalTransforms[index] = transform;
+    applyMeshEffectiveTransform(index);
+
+    rebuildSceneBounds();
 
     if (m_renderer) {
         m_renderer->resetMeshUploadFlag();
@@ -450,6 +457,13 @@ bool RhiWidget::removeMeshAt(int index) {
     }
     delete mesh;
 
+    if (index < m_meshLocalTransforms.size()) {
+        m_meshLocalTransforms.removeAt(index);
+    }
+    if (index < m_meshNode.size()) {
+        m_meshNode.removeAt(index);
+    }
+
     // 选中集合随索引平移：删除项移除，其后索引减一
     m_selectedMeshes.removeAll(index);
     for (int& selected : m_selectedMeshes) {
@@ -463,12 +477,7 @@ bool RhiWidget::removeMeshAt(int index) {
         --m_selectionAnchor;
     }
 
-    m_sceneBbox = BoundingBox();
-    for (const RhiMesh* item : m_meshes) {
-        if (item) {
-            m_sceneBbox.expand(item->cpuMesh().bbox);
-        }
-    }
+    rebuildSceneBounds();
 
     if (m_renderer) {
         m_renderer->setSelectedMeshes(m_selectedMeshes);
@@ -488,6 +497,15 @@ int RhiWidget::duplicateMeshAt(int index) {
     RhiMesh* copy = m_meshes[index]->clone();
     copy->setName(m_meshes[index]->name() + " Copy");
     m_meshes.insert(index + 1, copy);
+
+    // 新网格沿用原网格的层级归属与局部变换
+    const QMatrix4x4 local = (index < m_meshLocalTransforms.size())
+                                 ? m_meshLocalTransforms[index]
+                                 : QMatrix4x4();
+    const int node = (index < m_meshNode.size()) ? m_meshNode[index] : -1;
+    m_meshLocalTransforms.insert(index + 1, local);
+    m_meshNode.insert(index + 1, node);
+    applyMeshEffectiveTransform(index + 1);
 
     // 插入位置之后的选中索引整体后移
     for (int& selected : m_selectedMeshes) {
@@ -517,6 +535,242 @@ bool RhiWidget::renameMeshAt(int index, const QString& name) {
     emit meshesChanged();
     update();
     return true;
+}
+
+void RhiWidget::rebuildSceneHierarchy() {
+    m_sceneNodes.clear();
+    m_nodeTransforms.clear();
+    m_meshNode.clear();
+    m_meshNode.resize(m_meshes.size());
+
+    QHash<QString, int> nodeByPath;
+    for (int i = 0; i < m_meshes.size(); ++i) {
+        QVector<QString> path;
+        if (m_meshes[i]) {
+            // nodePath 在 baseMesh 中保留（cpuMesh 是变换后的副本）
+            for (const QString& part : m_meshes[i]->baseMesh().nodePath) {
+                if (!part.isEmpty()) {
+                    path.append(part);
+                }
+            }
+            if (path.isEmpty()) {
+                path.append(m_meshes[i]->name());
+            }
+        } else {
+            path.append(QString("Mesh %1").arg(i));
+        }
+
+        int parent = -1;
+        QString key;
+        for (const QString& name : path) {
+            key += name;
+            key += QChar(0x1F);
+            int node = nodeByPath.value(key, -1);
+            if (node < 0) {
+                SceneNode entry;
+                entry.name = name;
+                entry.parent = parent;
+                node = m_sceneNodes.size();
+                m_sceneNodes.append(entry);
+                m_nodeTransforms.append(QMatrix4x4());
+                if (parent >= 0) {
+                    m_sceneNodes[parent].children.append(node);
+                }
+                nodeByPath.insert(key, node);
+            }
+            parent = node;
+        }
+        m_meshNode[i] = parent;
+    }
+}
+
+QString RhiWidget::sceneNodeName(int node) const {
+    if (node < 0 || node >= m_sceneNodes.size()) {
+        return QString();
+    }
+    return m_sceneNodes[node].name;
+}
+
+int RhiWidget::sceneNodeParent(int node) const {
+    if (node < 0 || node >= m_sceneNodes.size()) {
+        return -1;
+    }
+    return m_sceneNodes[node].parent;
+}
+
+QVector<int> RhiWidget::sceneNodeChildren(int node) const {
+    if (node < 0 || node >= m_sceneNodes.size()) {
+        return QVector<int>();
+    }
+    return m_sceneNodes[node].children;
+}
+
+int RhiWidget::meshLeafNode(int index) const {
+    if (index < 0 || index >= m_meshNode.size()) {
+        return -1;
+    }
+    return m_meshNode[index];
+}
+
+QVector<int> RhiWidget::sceneNodeDirectMeshes(int node) const {
+    QVector<int> meshes;
+    if (node < 0 || node >= m_sceneNodes.size()) {
+        return meshes;
+    }
+    for (int i = 0; i < m_meshNode.size(); ++i) {
+        if (m_meshNode[i] == node) {
+            meshes.append(i);
+        }
+    }
+    return meshes;
+}
+
+QVector<int> RhiWidget::sceneNodeMeshes(int node) const {
+    QVector<int> meshes;
+    if (node < 0 || node >= m_sceneNodes.size()) {
+        return meshes;
+    }
+    QVector<int> pending;
+    pending.append(node);
+    while (!pending.isEmpty()) {
+        const int current = pending.takeLast();
+        for (int i = 0; i < m_meshNode.size(); ++i) {
+            if (m_meshNode[i] == current) {
+                meshes.append(i);
+            }
+        }
+        for (int child : m_sceneNodes[current].children) {
+            pending.append(child);
+        }
+    }
+    std::sort(meshes.begin(), meshes.end());
+    return meshes;
+}
+
+int RhiWidget::sceneNodeVisibleState(int node) const {
+    const QVector<int> meshes = sceneNodeMeshes(node);
+    if (meshes.isEmpty()) {
+        return 1;
+    }
+    int visibleCount = 0;
+    for (int index : meshes) {
+        if (isMeshVisible(index)) {
+            ++visibleCount;
+        }
+    }
+    if (visibleCount == meshes.size()) {
+        return 1;
+    }
+    if (visibleCount == 0) {
+        return 0;
+    }
+    return 2;
+}
+
+void RhiWidget::setSceneNodeVisible(int node, bool visible) {
+    const QVector<int> meshes = sceneNodeMeshes(node);
+    if (meshes.isEmpty()) {
+        return;
+    }
+
+    bool selectionRemoved = false;
+    for (int index : meshes) {
+        if (index < 0 || index >= m_meshes.size() || !m_meshes[index]) {
+            continue;
+        }
+        m_meshes[index]->setVisible(visible);
+        if (!visible && m_selectedMeshes.removeAll(index) > 0) {
+            selectionRemoved = true;
+        }
+    }
+    if (selectionRemoved) {
+        m_selectionAnchor = m_selectedMeshes.isEmpty()
+                                ? -1
+                                : m_selectedMeshes.first();
+        if (m_renderer) {
+            m_renderer->setSelectedMeshes(m_selectedMeshes);
+        }
+        emit selectionChanged();
+    }
+    emit meshesChanged();
+    update();
+}
+
+QMatrix4x4 RhiWidget::sceneNodeTransform(int node) const {
+    if (node < 0 || node >= m_nodeTransforms.size()) {
+        return QMatrix4x4();
+    }
+    return m_nodeTransforms[node];
+}
+
+void RhiWidget::setSceneNodeTransform(int node, const QMatrix4x4& transform) {
+    if (node < 0 || node >= m_nodeTransforms.size()) {
+        return;
+    }
+    m_nodeTransforms[node] = transform;
+    refreshSubtreeTransforms(node);
+    rebuildSceneBounds();
+    if (m_renderer) {
+        m_renderer->resetMeshUploadFlag();
+    }
+    update();
+}
+
+void RhiWidget::resetSceneNodeTransform(int node) {
+    setSceneNodeTransform(node, QMatrix4x4());
+}
+
+QMatrix4x4 RhiWidget::accumulateNodeTransform(int node) const {
+    QVector<int> chain;
+    int current = node;
+    while (current >= 0 && current < m_sceneNodes.size()) {
+        chain.prepend(current);
+        current = m_sceneNodes[current].parent;
+    }
+    QMatrix4x4 result;
+    for (int item : chain) {
+        result = result * m_nodeTransforms[item];
+    }
+    return result;
+}
+
+bool RhiWidget::isNodeAncestor(int ancestor, int node) const {
+    int current = node;
+    while (current >= 0 && current < m_sceneNodes.size()) {
+        if (current == ancestor) {
+            return true;
+        }
+        current = m_sceneNodes[current].parent;
+    }
+    return false;
+}
+
+void RhiWidget::applyMeshEffectiveTransform(int index) {
+    if (index < 0 || index >= m_meshes.size() || !m_meshes[index]) {
+        return;
+    }
+    const int node = (index < m_meshNode.size()) ? m_meshNode[index] : -1;
+    const QMatrix4x4 local = (index < m_meshLocalTransforms.size())
+                                 ? m_meshLocalTransforms[index]
+                                 : QMatrix4x4();
+    m_meshes[index]->setTransform(accumulateNodeTransform(node) * local);
+}
+
+void RhiWidget::refreshSubtreeTransforms(int node) {
+    for (int i = 0; i < m_meshes.size(); ++i) {
+        if (i < m_meshNode.size() && isNodeAncestor(node, m_meshNode[i])) {
+            applyMeshEffectiveTransform(i);
+        }
+    }
+}
+
+void RhiWidget::rebuildSceneBounds() {
+    m_sceneBbox = BoundingBox();
+    for (const RhiMesh* mesh : m_meshes) {
+        if (mesh) {
+            m_sceneBbox.expand(mesh->cpuMesh().bbox);
+        }
+    }
 }
 
 void RhiWidget::setRenderMode(int mode) {

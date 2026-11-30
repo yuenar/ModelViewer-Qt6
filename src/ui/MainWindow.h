@@ -32,10 +32,11 @@ class QDragEnterEvent;
 class QDropEvent;
 class QDoubleSpinBox;
 class QLabel;
-class QListWidget;
-class QListWidgetItem;
+class QLineEdit;
 class QMenu;
 class QTabWidget;
+class QTreeWidget;
+class QTreeWidgetItem;
 class QUndoStack;
 class QTimer;
 class QJsonObject;
@@ -119,6 +120,8 @@ class MainWindow : public QMainWindow {
 
   /// @brief 应用对象变换参数（供撤销/重做命令调用）
   void applyMeshParams(int index, const MeshParams& params);
+  /// @brief 应用节点局部变换参数（供撤销/重做命令调用）
+  void applyNodeParams(int node, const MeshParams& params);
 
  signals:
   void modelLoaded();
@@ -150,7 +153,8 @@ class MainWindow : public QMainWindow {
   void onNewSurface(int type);
   void onLoadFinished();
   void onObjectSelectionChanged();
-  void onObjectItemChanged(QListWidgetItem* item);
+  void onObjectItemChanged(QTreeWidgetItem* item, int column);
+  void onObjectSearchChanged(const QString& text);
   void onTransformChanged();
   void onTransformCommitted();
   void onResetTransform();
@@ -159,6 +163,8 @@ class MainWindow : public QMainWindow {
   void onSwapVisibility();
   void onShowSelectedObjects(bool visible);
   void onColorSelectedObjects();
+  void onIsolateSelection();
+  void onShowParentChain();
   void onDuplicateObject();
   void onRenameObject();
   void onDeleteObject();
@@ -189,6 +195,8 @@ class MainWindow : public QMainWindow {
   QAction* modeAction(int mode) const;
   void refreshObjectList();
   void syncObjectSelectionFromView();
+  void applyObjectFilter(const QString& text);
+  QVector<int> treeSelectionMeshIndices() const;
   void updateTransformUi();
   void syncMeshParams();
   void addRecentFile(const QString& path);
@@ -232,7 +240,8 @@ class MainWindow : public QMainWindow {
   QAction* m_openAction = nullptr;
   QMenu* m_recentMenu = nullptr;
 
-  QListWidget* m_objectList = nullptr;
+  QTreeWidget* m_objectTree = nullptr;
+  QLineEdit* m_objectSearch = nullptr;
   QLabel* m_objectLabel = nullptr;
   QDoubleSpinBox* m_translateSpin[3] = {nullptr, nullptr, nullptr};
   QDoubleSpinBox* m_rotateSpin[3] = {nullptr, nullptr, nullptr};
@@ -240,6 +249,8 @@ class MainWindow : public QMainWindow {
 
   QVector<MeshParams> m_meshParams;
   QVector<MeshParams> m_committedParams;
+  QHash<int, MeshParams> m_nodeCommittedParams;  ///< 节点变换的撤销基线
+  int m_selectedNode = -1;                        ///< 当前树选中的单一节点
   QString m_paramsSource;
   bool m_updatingObjectUi = false;
 

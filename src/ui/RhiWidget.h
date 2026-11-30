@@ -161,6 +161,30 @@ class RhiWidget : public QRhiWidget {
   QString sourceLabel() const { return m_sourceLabel; }
   QVector<CpuMesh> cpuMeshes() const;
 
+  // ── 场景层级（按加载时的节点路径重建）──────────────────
+  struct SceneNode {
+    QString name;
+    int parent = -1;
+    QVector<int> children;
+  };
+  int sceneNodeCount() const { return m_sceneNodes.size(); }
+  QString sceneNodeName(int node) const;
+  int sceneNodeParent(int node) const;
+  QVector<int> sceneNodeChildren(int node) const;
+  /// @brief 网格直接所属的叶节点
+  int meshLeafNode(int index) const;
+  /// @brief 直接挂在该节点上的网格
+  QVector<int> sceneNodeDirectMeshes(int node) const;
+  /// @brief 该节点及其所有后代节点上的网格
+  QVector<int> sceneNodeMeshes(int node) const;
+  /// @brief 0 全隐 / 1 全显 / 2 混合（空节点按全显处理）
+  int sceneNodeVisibleState(int node) const;
+  void setSceneNodeVisible(int node, bool visible);
+  /// @brief 节点局部变换（与网格局部变换相乘得到最终变换）
+  QMatrix4x4 sceneNodeTransform(int node) const;
+  void setSceneNodeTransform(int node, const QMatrix4x4& transform);
+  void resetSceneNodeTransform(int node);
+
   float fps() const { return m_fps; }
   QString renderModeName() const;
   QString displayStyleName() const;
@@ -254,6 +278,15 @@ class RhiWidget : public QRhiWidget {
   /// @brief 规范化并应用选中集合，同步渲染器并发出 selectionChanged
   void setSelectionInternal(const QVector<int>& indices);
   void updateRubberBand();
+  /// @brief 按节点路径重建层级树（加载与编辑后调用）
+  void rebuildSceneHierarchy();
+  /// @brief 根到指定节点的局部变换乘积
+  QMatrix4x4 accumulateNodeTransform(int node) const;
+  bool isNodeAncestor(int ancestor, int node) const;
+  /// @brief 用“祖先节点变换 × 网格局部变换”刷新单个网格
+  void applyMeshEffectiveTransform(int index);
+  void refreshSubtreeTransforms(int node);
+  void rebuildSceneBounds();
   QVector3D unproject(const QPoint& pos, float ndcZ) const;
   void updateCursorForTool();
   void updateFps();
@@ -280,6 +313,12 @@ class RhiWidget : public QRhiWidget {
   QVector<RhiMesh*> m_meshes;
   BoundingBox m_sceneBbox;
   QString m_sourceLabel;
+
+  // ── 场景层级与层级变换 ───────────────────────────────────
+  QVector<SceneNode> m_sceneNodes;
+  QVector<int> m_meshNode;                    ///< 网格 → 叶节点
+  QVector<QMatrix4x4> m_nodeTransforms;       ///< 节点局部变换
+  QVector<QMatrix4x4> m_meshLocalTransforms;  ///< 网格局部变换（相对父节点）
 
   QPoint m_lastMousePos;
   QPoint m_pressPos;
