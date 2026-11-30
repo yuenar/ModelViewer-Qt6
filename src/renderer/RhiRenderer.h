@@ -55,6 +55,10 @@ struct alignas(16) FrameUBOData {
   float lightDirection[kMaxLights][4];
   float lightColor[kMaxLights][4];
   float lightSpot[kMaxLights][4];
+  // 级联阴影：第二级矩阵与参数追加在末尾，不影响旧着色器读取的偏移
+  float lightSpaceCascade1[16];
+  float shadowBiasCascade1[16];
+  float shadowParams[4];   ///< x=切换距离, y=PCF 半径(texel), z=调试, w=启用
 };
 
 /// @brief 材质统一缓冲区（std140，与着色器 MaterialUBO 一致）
@@ -253,6 +257,20 @@ class RhiRenderer {
   void setEnvironmentRotation(float radians) { m_envRotation = radians; }
   float environmentRotation() const { return m_envRotation; }
 
+  /// @brief 阴影贴图分辨率（256–4096），改变后重建阴影资源与管线
+  void setShadowMapResolution(int resolution);
+  int shadowMapResolution() const { return m_shadowResolution; }
+
+  /// @brief 阴影柔和度（0 硬边 / 1 3x3 / 2 5x5）
+  void setShadowSoftness(float softness) {
+    m_shadowSoftness = qBound(0.0f, softness, 2.0f);
+  }
+  float shadowSoftness() const { return m_shadowSoftness; }
+
+  /// @brief 阴影调试视图（仅阴影渲染模式下输出阴影因子）
+  void setShadowDebugView(bool enabled) { m_shadowDebug = enabled; }
+  bool isShadowDebugView() const { return m_shadowDebug; }
+
   /// @brief 视锥剔除开关（默认开启）
   void setCullingEnabled(bool enabled) { m_cullEnabled = enabled; }
   bool isCullingEnabled() const { return m_cullEnabled; }
@@ -426,14 +444,20 @@ class RhiRenderer {
   void destroyPipelines();
 
   FrameUBOData makeFrameData(const Camera& cam, const QVector<Light>& lights,
-                             float aspect, const QMatrix4x4& lightSpace,
-                             const QMatrix4x4& shadowBias) const;
+                             float aspect, const QMatrix4x4& lightSpace0,
+                             const QMatrix4x4& bias0,
+                             const QMatrix4x4& lightSpace1,
+                             const QMatrix4x4& bias1,
+                             float splitDistance) const;
 
   void uploadAxisGrid(QRhiResourceUpdateBatch* batch);
   void drawAxisGrid(QRhiCommandBuffer* cb, int slot);
 
   void renderShadowPass(QRhiCommandBuffer* cb, const QVector<RhiMesh*>& meshes,
-                        const QMatrix4x4& lightSpace, const QMatrix4x4& shadowBias);
+                        const QMatrix4x4& lightSpace0,
+                        const QMatrix4x4& bias0,
+                        const QMatrix4x4& lightSpace1,
+                        const QMatrix4x4& bias1);
   void drawBackground(QRhiCommandBuffer* cb);
   void drawSkybox(QRhiCommandBuffer* cb);
   void drawMeshesIndexed(QRhiCommandBuffer* cb, const QVector<RhiMesh*>& meshes,
@@ -583,15 +607,20 @@ class RhiRenderer {
   QRhiGraphicsPipeline* m_axisPipeline = nullptr;
   QRhiShaderResourceBindings* m_axisSrb = nullptr;
 
-  // ── 阴影 ──────────────────────────────────────────────────
+  // ── 阴影（两级级联）──────────────────────────────────────
+  static constexpr int kShadowCascades = 2;
   QRhiGraphicsPipeline* m_shadowPipeline = nullptr;
   QRhiShaderResourceBindings* m_shadowSrb = nullptr;
   QRhiGraphicsPipeline* m_shadowedPhongPipeline = nullptr;
   QRhiShaderResourceBindings* m_shadowedPhongSrb = nullptr;
-  QRhiTexture* m_shadowTexture = nullptr;
+  QRhiTexture* m_shadowTexture[kShadowCascades] = {nullptr, nullptr};
   QRhiSampler* m_shadowSampler = nullptr;
-  QRhiTextureRenderTarget* m_shadowRt = nullptr;
-  QRhiRenderPassDescriptor* m_shadowRp = nullptr;
+  QRhiTextureRenderTarget* m_shadowRt[kShadowCascades] = {nullptr, nullptr};
+  QRhiRenderPassDescriptor* m_shadowRp[kShadowCascades] = {nullptr, nullptr};
+  int m_shadowResolution = 2048;
+  float m_shadowSoftness = 1.0f;
+  bool m_shadowDebug = false;
+  bool m_shadowDirty = false;
 
   // ── 天空盒 ────────────────────────────────────────────────
   QRhiGraphicsPipeline* m_skyboxPipeline = nullptr;

@@ -4,6 +4,7 @@ layout(location = 0) in  vec3 fragPos;
 layout(location = 1) in  vec3 fragNormal;
 layout(location = 2) in  vec4 vLightClip;
 layout(location = 3) in  vec2 vTexCoord;
+layout(location = 4) in  vec4 vLightClip1;
 layout(location = 0) out vec4 outColor;
 
 // 显式命名 UBO 实例：qsb 自动生成的实例名（如 _171）跨阶段可能撞名，
@@ -18,6 +19,9 @@ layout(std140, binding = 0) uniform FrameUBO {
     vec4 lightDirection[8];
     vec4 lightColorArr[8];
     vec4 lightSpot[8];
+    mat4 lightSpaceCascade1;
+    mat4 shadowBiasCascade1;
+    vec4 shadowParams;   // x=切换距离, y=PCF 半径(texel), z=调试, w=启用
 } frameUbo;
 
 layout(std140, binding = 1) uniform MaterialUBO {
@@ -32,6 +36,7 @@ layout(std140, binding = 1) uniform MaterialUBO {
 
 // 深度比较采样器（与 QRhiSampler::setTextureCompareOp 配合）
 layout(binding = 2) uniform sampler2DShadow shadowMap;
+layout(binding = 9) uniform sampler2DShadow shadowMap1;
 layout(binding = 3) uniform sampler2D diffuseMap;
 
 /// 计算第 i 盏灯在片元 P 处的入射方向与辐射度
@@ -66,21 +71,25 @@ bool sampleLight(int i, vec3 P, out vec3 L, out vec3 radiance) {
     return attenuation > 0.0001;
 }
 
-float sampleShadow(vec4 lightClip) {
+float sampleShadow(sampler2DShadow shadowMapTex, vec4 lightClip,
+                   float radius) {
     vec3 v = lightClip.xyz / lightClip.w;
     if (v.x < 0.0 || v.x > 1.0 || v.y < 0.0 || v.y > 1.0 || v.z > 1.0) {
         return 1.0;
     }
 
     const float bias = 0.002;
-    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
+    vec2 texel = 1.0 / vec2(textureSize(shadowMapTex, 0));
+    // 5x5 PCF，步长随柔和度调整；radius=0 时退化为单点比较
+    float step = max(radius, 0.0) * 0.5;
     float sum = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            sum += texture(shadowMap, vec3(v.xy + vec2(x, y) * texel, v.z - bias));
+    for (int x = -2; x <= 2; ++x) {
+        for (int y = -2; y <= 2; ++y) {
+            sum += texture(shadowMapTex,
+                           vec3(v.xy + vec2(x, y) * texel * step, v.z - bias));
         }
     }
-    return sum / 9.0;
+    return sum / 25.0;
 }
 
 /// 取贴图颜色并按材质的 alpha 模式处理透明度
@@ -99,8 +108,20 @@ void main() {
     vec3 N = normalize(fragNormal);
     vec3 V = normalize(frameUbo.viewPos - fragPos);
 
-    // 阴影只作用于主光（i == 0）
-    const float shadow = sampleShadow(vLightClip);
+    // 根据视距选择级联；阴影只作用于主光（i == 0）
+    const float viewDist = length(fragPos - frameUbo.viewPos);
+    const bool nearCascade = viewDist < frameUbo.shadowParams.x;
+    const vec4 lightClip = nearCascade ? vLightClip : vLightClip1;
+    float shadow = nearCascade
+                       ? sampleShadow(shadowMap, lightClip,
+                                      frameUbo.shadowParams.y)
+                       : sampleShadow(shadowMap1, lightClip,
+                                      frameUbo.shadowParams.y);
+
+    if (frameUbo.shadowParams.z > 0.5) {
+        outColor = vec4(vec3(shadow), 1.0);
+        return;
+    }
 
     vec3 direct = vec3(0.0);
     const int count = int(frameUbo.lightCount);

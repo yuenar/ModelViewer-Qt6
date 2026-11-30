@@ -392,44 +392,53 @@ void RhiRenderer::destroyBuffers() {
 }
 
 void RhiRenderer::createShadowResources() {
-    constexpr int kShadowSize = 2048;
-
-    m_shadowTexture = m_rhi->newTexture(
-        QRhiTexture::D32F, QSize(kShadowSize, kShadowSize), 1,
-        QRhiTexture::RenderTarget);
-    if (!m_shadowTexture->create()) {
-        qWarning() << "Failed to create shadow texture";
-        delete m_shadowTexture;
-        m_shadowTexture = nullptr;
-        return;
-    }
+    const int size = qBound(256, m_shadowResolution, 4096);
 
     m_shadowSampler = m_rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest,
                                         QRhiSampler::None, QRhiSampler::ClampToEdge,
                                         QRhiSampler::ClampToEdge);
     m_shadowSampler->setTextureCompareOp(QRhiSampler::Less);
-    m_shadowSampler->create();
+    if (!m_shadowSampler->create()) {
+        qWarning() << "Failed to create shadow sampler";
+        return;
+    }
 
-    QRhiTextureRenderTargetDescription rtDesc;
-    rtDesc.setDepthTexture(m_shadowTexture);
-    m_shadowRt = m_rhi->newTextureRenderTarget(rtDesc);
-    m_shadowRp = m_shadowRt->newCompatibleRenderPassDescriptor();
-    m_shadowRt->setRenderPassDescriptor(m_shadowRp);
-    if (!m_shadowRt->create()) {
-        qWarning() << "Failed to create shadow render target";
-        destroyShadowResources();
+    for (int c = 0; c < kShadowCascades; ++c) {
+        m_shadowTexture[c] = m_rhi->newTexture(
+            QRhiTexture::D32F, QSize(size, size), 1,
+            QRhiTexture::RenderTarget);
+        if (!m_shadowTexture[c]->create()) {
+            qWarning() << "Failed to create shadow texture" << c;
+            delete m_shadowTexture[c];
+            m_shadowTexture[c] = nullptr;
+            destroyShadowResources();
+            return;
+        }
+
+        QRhiTextureRenderTargetDescription rtDesc;
+        rtDesc.setDepthTexture(m_shadowTexture[c]);
+        m_shadowRt[c] = m_rhi->newTextureRenderTarget(rtDesc);
+        m_shadowRp[c] = m_shadowRt[c]->newCompatibleRenderPassDescriptor();
+        m_shadowRt[c]->setRenderPassDescriptor(m_shadowRp[c]);
+        if (!m_shadowRt[c]->create()) {
+            qWarning() << "Failed to create shadow render target" << c;
+            destroyShadowResources();
+            return;
+        }
     }
 }
 
 void RhiRenderer::destroyShadowResources() {
-    delete m_shadowRt;
-    delete m_shadowRp;
+    for (int c = 0; c < kShadowCascades; ++c) {
+        delete m_shadowRt[c];
+        delete m_shadowRp[c];
+        delete m_shadowTexture[c];
+        m_shadowRt[c] = nullptr;
+        m_shadowRp[c] = nullptr;
+        m_shadowTexture[c] = nullptr;
+    }
     delete m_shadowSampler;
-    delete m_shadowTexture;
-    m_shadowRt = nullptr;
-    m_shadowRp = nullptr;
     m_shadowSampler = nullptr;
-    m_shadowTexture = nullptr;
 }
 
 void RhiRenderer::createSkyboxGeometry(QRhiCommandBuffer* cb) {
@@ -810,11 +819,14 @@ QRhiShaderResourceBindings* RhiRenderer::createTexturedSrb(TexturedSrbKind kind,
         sizeof(MaterialUBOData)));
 
     if (kind == kTexturedShadowed) {
-        if (!m_shadowTexture || !m_shadowSampler) {
+        if (!m_shadowTexture[0] || !m_shadowTexture[1] || !m_shadowSampler) {
             return nullptr;
         }
         bindings.append(QRhiShaderResourceBinding::sampledTexture(
-            2, QRhiShaderResourceBinding::FragmentStage, m_shadowTexture,
+            2, QRhiShaderResourceBinding::FragmentStage, m_shadowTexture[0],
+            m_shadowSampler));
+        bindings.append(QRhiShaderResourceBinding::sampledTexture(
+            9, QRhiShaderResourceBinding::FragmentStage, m_shadowTexture[1],
             m_shadowSampler));
     } else if (kind == kTexturedClipped) {
         bindings.append(QRhiShaderResourceBinding::uniformBuffer(
@@ -991,6 +1003,15 @@ QRhiShaderResourceBindings* RhiRenderer::srbForMesh(
         return base;
     }
     return variants[slot];
+}
+
+void RhiRenderer::setShadowMapResolution(int resolution) {
+    const int value = qBound(256, resolution, 4096);
+    if (value == m_shadowResolution) {
+        return;
+    }
+    m_shadowResolution = value;
+    m_shadowDirty = true;
 }
 
 void RhiRenderer::setPostProcessing(bool fxaa, bool ao, float aoStrength) {
@@ -1435,9 +1456,10 @@ void RhiRenderer::buildAllPipelines() {
     m_axisPipeline = createPipeline(axisDesc);
 
     // ── 阴影 ────────────────────────────────────────────────
-    if (m_shadowTexture && m_shadowRt && m_shadowRp) {
+    if (m_shadowTexture[0] && m_shadowTexture[1] && m_shadowRt[0] &&
+        m_shadowRt[1] && m_shadowRp[0]) {
         m_shadowSrb = m_rhi->newShaderResourceBindings();
-    m_shadowSrb->setBindings({
+        m_shadowSrb->setBindings({
             QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage,
                                                      m_shadowUBO),
             QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
@@ -1453,7 +1475,7 @@ void RhiRenderer::buildAllPipelines() {
         shadowDesc.srb = m_shadowSrb;
         shadowDesc.depthOp = QRhiGraphicsPipeline::LessOrEqual;
         shadowDesc.cull = QRhiGraphicsPipeline::None;
-        shadowDesc.renderPass = m_shadowRp;
+        shadowDesc.renderPass = m_shadowRp[0];
         shadowDesc.sampleCount = 1;
         m_shadowPipeline = createPipeline(shadowDesc);
 
@@ -1465,7 +1487,9 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
                 1, QRhiShaderResourceBinding::FragmentStage, m_materialUBO, sizeof(MaterialUBOData)),
             QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
-                                                      m_shadowTexture, m_shadowSampler),
+                                                      m_shadowTexture[0], m_shadowSampler),
+            QRhiShaderResourceBinding::sampledTexture(9, QRhiShaderResourceBinding::FragmentStage,
+                                                      m_shadowTexture[1], m_shadowSampler),
             QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
                                                       m_diffuseTexture, m_diffuseSampler),
             QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
@@ -2269,8 +2293,12 @@ void RhiRenderer::drawWireOverlay(QRhiCommandBuffer* cb,
 
 FrameUBOData RhiRenderer::makeFrameData(const Camera& cam,
                                         const QVector<Light>& lights,
-                                        float aspect, const QMatrix4x4& lightSpace,
-                                        const QMatrix4x4& shadowBias) const {
+                                        float aspect,
+                                        const QMatrix4x4& lightSpace0,
+                                        const QMatrix4x4& bias0,
+                                        const QMatrix4x4& lightSpace1,
+                                        const QMatrix4x4& bias1,
+                                        float splitDistance) const {
     FrameUBOData data{};
 
     const QMatrix4x4 model;
@@ -2283,8 +2311,16 @@ FrameUBOData RhiRenderer::makeFrameData(const Camera& cam,
     copyMatrix(data.view, view);
     copyMatrix(data.projection, proj);
     copyMatrix(data.normalMatrix, normalMat);
-    copyMatrix(data.lightSpace, lightSpace);
-    copyMatrix(data.shadowBias, shadowBias);
+    copyMatrix(data.lightSpace, lightSpace0);
+    copyMatrix(data.shadowBias, bias0);
+    copyMatrix(data.lightSpaceCascade1, lightSpace1);
+    copyMatrix(data.shadowBiasCascade1, bias1);
+
+    data.shadowParams[0] = splitDistance;
+    data.shadowParams[1] =
+        m_shadowSoftness * (float(m_shadowResolution) / 2048.0f);
+    data.shadowParams[2] = m_shadowDebug ? 1.0f : 0.0f;
+    data.shadowParams[3] = splitDistance > 0.0f ? 1.0f : 0.0f;
 
     data.viewPos[0] = cam.position().x();
     data.viewPos[1] = cam.position().y();
@@ -2336,44 +2372,56 @@ FrameUBOData RhiRenderer::makeFrameData(const Camera& cam,
 
 void RhiRenderer::renderShadowPass(QRhiCommandBuffer* cb,
                                    const QVector<RhiMesh*>& meshes,
-                                   const QMatrix4x4& lightSpace,
-                                   const QMatrix4x4& shadowBias) {
-    if (!m_shadowPipeline || !m_shadowRt) {
+                                   const QMatrix4x4& lightSpace0,
+                                   const QMatrix4x4& bias0,
+                                   const QMatrix4x4& lightSpace1,
+                                   const QMatrix4x4& bias1) {
+    if (!m_shadowPipeline || !m_shadowRt[0] || !m_shadowRt[1]) {
         return;
     }
 
-    ShadowUBOData shadowData{};
-    copyMatrix(shadowData.lightSpace, lightSpace);
-    copyMatrix(shadowData.shadowBias, shadowBias);
+    const QMatrix4x4 spaces[kShadowCascades] = {lightSpace0, lightSpace1};
+    const QMatrix4x4 biases[kShadowCascades] = {bias0, bias1};
 
-    auto* batch = m_rhi->nextResourceUpdateBatch();
-    batch->updateDynamicBuffer(m_shadowUBO, 0, sizeof(shadowData), &shadowData);
+    for (int c = 0; c < kShadowCascades; ++c) {
+        ShadowUBOData shadowData{};
+        copyMatrix(shadowData.lightSpace, spaces[c]);
+        copyMatrix(shadowData.shadowBias, biases[c]);
 
-    cb->beginPass(m_shadowRt, QColor(), QRhiDepthStencilClearValue(1.0f, 0), batch);
-    cb->setGraphicsPipeline(m_shadowPipeline);
-    // 必须先绑管线再设视口：QRhi 的 Vulkan 后端只有在存在当前管线时才会
-    // 同步动态 scissor，否则整个 pass 的绘制都会被裁掉（只剩清屏色）。
-    cb->setViewport({0, 0, 2048.0f, 2048.0f});
+        auto* batch = m_rhi->nextResourceUpdateBatch();
+        batch->updateDynamicBuffer(m_shadowUBO, 0, sizeof(shadowData),
+                                   &shadowData);
 
-    for (int i = 0; i < meshes.size(); ++i) {
-        RhiMesh* mesh = meshes[i];
-        if (!mesh || !mesh->isVisible() || !mesh->vertexBuffer() || !mesh->indexBuffer()) {
-            continue;
+        cb->beginPass(m_shadowRt[c], QColor(),
+                      QRhiDepthStencilClearValue(1.0f, 0), batch);
+        cb->setGraphicsPipeline(m_shadowPipeline);
+        // 必须先绑管线再设视口：QRhi 的 Vulkan 后端只有在存在当前管线时才会
+        // 同步动态 scissor，否则整个 pass 的绘制都会被裁掉（只剩清屏色）。
+        const float size = float(qBound(256, m_shadowResolution, 4096));
+        cb->setViewport({0, 0, size, size});
+        cb->setScissor({0, 0, int(size), int(size)});
+
+        for (int i = 0; i < meshes.size(); ++i) {
+            RhiMesh* mesh = meshes[i];
+            if (!mesh || !mesh->isVisible() || !mesh->vertexBuffer() ||
+                !mesh->indexBuffer()) {
+                continue;
+            }
+            const QRhiCommandBuffer::DynamicOffset offset =
+                skinOffset(m_meshSkinSlot.value(i, 0));
+            cb->setShaderResources(m_shadowSrb, 1, &offset);
+
+            const QRhiCommandBuffer::VertexInput bindings[2] = {
+                {mesh->vertexBuffer(), 0},
+                {mesh->skinVertexBuffer(), 0},
+            };
+            cb->setVertexInput(0, 2, bindings, mesh->indexBuffer(), 0,
+                               QRhiCommandBuffer::IndexUInt32);
+            cb->drawIndexed(mesh->indexCount());
         }
-        const QRhiCommandBuffer::DynamicOffset offset =
-            skinOffset(m_meshSkinSlot.value(i, 0));
-        cb->setShaderResources(m_shadowSrb, 1, &offset);
 
-        const QRhiCommandBuffer::VertexInput bindings[2] = {
-            {mesh->vertexBuffer(), 0},
-            {mesh->skinVertexBuffer(), 0},
-        };
-        cb->setVertexInput(0, 2, bindings, mesh->indexBuffer(), 0,
-                           QRhiCommandBuffer::IndexUInt32);
-        cb->drawIndexed(mesh->indexCount());
+        cb->endPass();
     }
-
-    cb->endPass();
 }
 
 void RhiRenderer::drawMultiView(QRhiCommandBuffer* cb,
@@ -2436,6 +2484,16 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         buildAllPipelines();
         buildTextureSrbVariants();
         m_envDirty = false;
+    }
+
+    // 阴影贴图分辨率变更：重建阴影资源与相关 SRB/管线
+    if (m_shadowDirty && m_initialized) {
+        destroyPipelines();
+        destroyShadowResources();
+        createShadowResources();
+        buildAllPipelines();
+        buildTextureSrbVariants();
+        m_shadowDirty = false;
     }
 
     uploadMeshes(cb, meshes);
@@ -2558,9 +2616,11 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         cb->resourceUpdate(skinBatch);
     }
 
-    // ── 阴影矩阵（仅主光产生阴影）────────────────────────────
-    QMatrix4x4 lightSpace;
+    // ── 阴影矩阵（两级级联，仅主光产生阴影）──────────────────
+    QMatrix4x4 lightSpace0;
+    QMatrix4x4 lightSpace1;
     QMatrix4x4 shadowBias;
+    float shadowSplit = 0.0f;
     if (m_renderMode == RenderMode::ShadowMapping && !m_multiView &&
         m_shadowedPhongPipeline && !lights.isEmpty()) {
         const Light& mainLight = lights.first();
@@ -2578,18 +2638,26 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         toLight.normalize();
 
         const float radius = qMax(m_sceneRadius, 1.0f);
-        const QVector3D lightEye = m_sceneCenter + toLight * radius * 3.0f;
         const QVector3D up =
             (qAbs(toLight.y()) > 0.99f) ? QVector3D(0, 0, 1)
                                         : QVector3D(0, 1, 0);
 
-        QMatrix4x4 lightView;
-        lightView.lookAt(lightEye, m_sceneCenter, up);
-        QMatrix4x4 lightProj;
-        lightProj.ortho(-radius * 1.6f, radius * 1.6f,
-                        -radius * 1.6f, radius * 1.6f,
-                        0.01f, radius * 8.0f);
-        lightSpace = m_rhi->clipSpaceCorrMatrix() * lightProj * lightView;
+        auto makeCascade = [&](float eyeScale, float extentScale,
+                               float farScale) {
+            const QVector3D eye = m_sceneCenter + toLight * radius * eyeScale;
+            QMatrix4x4 view;
+            view.lookAt(eye, m_sceneCenter, up);
+            QMatrix4x4 proj;
+            proj.ortho(-radius * extentScale, radius * extentScale,
+                       -radius * extentScale, radius * extentScale,
+                       0.01f, radius * farScale);
+            return m_rhi->clipSpaceCorrMatrix() * proj * view;
+        };
+
+        // 级联 0：近处高精度；级联 1：更远的覆盖范围
+        lightSpace0 = makeCascade(2.6f, 1.3f, 7.0f);
+        lightSpace1 = makeCascade(5.0f, 3.6f, 14.0f);
+        shadowSplit = radius * 1.8f;
 
         shadowBias.setToIdentity();
         shadowBias(0, 0) = 0.5f;
@@ -2604,7 +2672,8 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
             shadowBias(2, 3) = 0.5f;
         }
 
-        renderShadowPass(cb, meshes, lightSpace, shadowBias);
+        renderShadowPass(cb, meshes, lightSpace0, shadowBias, lightSpace1,
+                         shadowBias);
     }
 
     // ── 材质/背景/法线/裁剪/选择 UBO ────────────────────────
@@ -2646,8 +2715,9 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
     auto* updates = m_rhi->nextResourceUpdateBatch();
 
     for (int i = 0; i < slotCount; ++i) {
-        const FrameUBOData frame = makeFrameData(viewCameras[i], lights, aspect,
-                                                 lightSpace, shadowBias);
+        const FrameUBOData frame =
+            makeFrameData(viewCameras[i], lights, aspect, lightSpace0,
+                          shadowBias, lightSpace1, shadowBias, shadowSplit);
         updates->updateDynamicBuffer(m_frameUBO, quint32(i * m_frameStride),
                                      sizeof(FrameUBOData), &frame);
     }

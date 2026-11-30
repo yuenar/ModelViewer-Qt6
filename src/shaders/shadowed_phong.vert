@@ -17,6 +17,13 @@ layout(std140, binding = 0) uniform FrameUBO {
     vec3 viewPos;    float _p2;
     mat4 lightSpace;
     mat4 shadowBias;
+    vec4 lightPosition[8];
+    vec4 lightDirection[8];
+    vec4 lightColorArr[8];
+    vec4 lightSpot[8];
+    mat4 lightSpaceCascade1;
+    mat4 shadowBiasCascade1;
+    vec4 shadowParams;
 } frameUbo;
 
 layout(location = 3) in uvec4 inBoneIndices;
@@ -66,6 +73,7 @@ layout(location = 0) out vec3 fragPos;
 layout(location = 1) out vec3 fragNormal;
 layout(location = 2) out vec4 vLightClip;
 layout(location = 3) out vec2 vTexCoord;
+layout(location = 4) out vec4 vLightClip1;
 
 void main() {
     vec3 position = inPosition;
@@ -76,6 +84,8 @@ void main() {
     fragPos       = worldPos.xyz;
     fragNormal    = mat3(frameUbo.normalMatrix) * normal;
     vLightClip    = frameUbo.shadowBias * frameUbo.lightSpace * worldPos;
+    vLightClip1   = frameUbo.shadowBiasCascade1 *
+                    frameUbo.lightSpaceCascade1 * worldPos;
     vTexCoord     = inTexCoord;
     gl_Position   = frameUbo.projection * frameUbo.view * worldPos;
 }

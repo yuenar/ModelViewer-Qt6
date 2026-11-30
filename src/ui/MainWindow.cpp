@@ -674,6 +674,57 @@ void MainWindow::setupMenus() {
     QAction* lightAction = toolsMenu->addAction("&Light Settings...");
     connect(lightAction, &QAction::triggered, this, &MainWindow::onLightSettings);
 
+    // ── 阴影设置（分辨率 / 柔和度 / 调试视图）──────────────
+    QMenu* shadowMenu = toolsMenu->addMenu("&Shadow");
+    auto* shadowResGroup = new QActionGroup(this);
+    shadowResGroup->setExclusive(true);
+    const int shadowResolutions[] = {1024, 2048, 4096};
+    for (int resolution : shadowResolutions) {
+        QAction* action =
+            shadowMenu->addAction(QString("%1 x %1").arg(resolution));
+        action->setCheckable(true);
+        action->setData(resolution);
+        action->setChecked(resolution == 2048);
+        shadowResGroup->addAction(action);
+    }
+    connect(shadowResGroup, &QActionGroup::triggered, this,
+            [this](QAction* action) {
+                m_rhiWidget->setShadowMapResolution(action->data().toInt());
+                statusBar()->showMessage(
+                    QString("Shadow map: %1").arg(action->data().toInt()), 2000);
+            });
+
+    shadowMenu->addSeparator();
+    auto* shadowSoftGroup = new QActionGroup(this);
+    shadowSoftGroup->setExclusive(true);
+    const struct {
+        const char* text;
+        float softness;
+    } softDefs[] = {
+        {"&Sharp", 0.0f},
+        {"&Soft", 1.0f},
+        {"&Very Soft", 2.0f},
+    };
+    for (const auto& def : softDefs) {
+        QAction* action = shadowMenu->addAction(QString::fromLatin1(def.text));
+        action->setCheckable(true);
+        action->setData(def.softness);
+        action->setChecked(def.softness == 1.0f);
+        shadowSoftGroup->addAction(action);
+    }
+    connect(shadowSoftGroup, &QActionGroup::triggered, this,
+            [this](QAction* action) {
+                m_rhiWidget->setShadowSoftness(action->data().toFloat());
+            });
+
+    shadowMenu->addSeparator();
+    QAction* shadowDebugAction = shadowMenu->addAction("Shadow &Debug View");
+    shadowDebugAction->setCheckable(true);
+    connect(shadowDebugAction, &QAction::toggled, this,
+            [this](bool enabled) {
+                m_rhiWidget->setShadowDebugView(enabled);
+            });
+
     QAction* bgAction = toolsMenu->addAction("&Background Settings...");
     connect(bgAction, &QAction::triggered, this, &MainWindow::onBackgroundSettings);
 

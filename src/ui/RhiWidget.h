@@ -67,6 +67,14 @@ class RhiWidget : public QRhiWidget {
   void setLights(const QVector<Light>& lights);
   const QVector<Light>& lights() const { return m_lights; }
 
+  // ── 阴影设置 ─────────────────────────────────────────────
+  void setShadowMapResolution(int resolution);
+  int shadowMapResolution() const { return m_shadowResolution; }
+  void setShadowSoftness(float softness);
+  float shadowSoftness() const { return m_shadowSoftness; }
+  void setShadowDebugView(bool enabled);
+  bool isShadowDebugView() const { return m_shadowDebug; }
+
   void setBackgroundColors(const QVector3D& topColor, const QVector3D& botColor);
   QVector3D backgroundTopColor() const { return m_bgTopColor; }
   QVector3D backgroundBottomColor() const { return m_bgBotColor; }
@@ -231,6 +239,9 @@ class RhiWidget : public QRhiWidget {
   Material m_material;
   Light m_light;
   QVector<Light> m_lights = {Light()};
+  int m_shadowResolution = 2048;
+  float m_shadowSoftness = 1.0f;
+  bool m_shadowDebug = false;
   QVector<RhiMesh*> m_meshes;
   BoundingBox m_sceneBbox;
   QString m_sourceLabel;

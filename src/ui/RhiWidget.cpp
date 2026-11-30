@@ -180,6 +180,9 @@ void RhiWidget::initialize(QRhiCommandBuffer* cb) {
         m_renderer->setGridVisible(m_gridVisible);
         m_renderer->setCullingEnabled(m_cullEnabled);
         m_renderer->setLodEnabled(m_lodEnabled);
+        m_renderer->setShadowMapResolution(m_shadowResolution);
+        m_renderer->setShadowSoftness(m_shadowSoftness);
+        m_renderer->setShadowDebugView(m_shadowDebug);
         m_renderer->setEnvironmentIntensity(m_envIntensity);
         m_renderer->setEnvironmentRotation(qDegreesToRadians(m_envRotationDeg));
         if (m_hasEnvironment) {
@@ -571,6 +574,30 @@ Light RhiWidget::getLight() const {
 void RhiWidget::setLights(const QVector<Light>& lights) {
     m_lights = lights;
     m_light = m_lights.isEmpty() ? Light() : m_lights.first();
+    update();
+}
+
+void RhiWidget::setShadowMapResolution(int resolution) {
+    m_shadowResolution = qBound(256, resolution, 4096);
+    if (m_renderer) {
+        m_renderer->setShadowMapResolution(m_shadowResolution);
+    }
+    update();
+}
+
+void RhiWidget::setShadowSoftness(float softness) {
+    m_shadowSoftness = qBound(0.0f, softness, 2.0f);
+    if (m_renderer) {
+        m_renderer->setShadowSoftness(m_shadowSoftness);
+    }
+    update();
+}
+
+void RhiWidget::setShadowDebugView(bool enabled) {
+    m_shadowDebug = enabled;
+    if (m_renderer) {
+        m_renderer->setShadowDebugView(enabled);
+    }
     update();
 }
 
