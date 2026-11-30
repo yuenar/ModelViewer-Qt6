@@ -15,12 +15,16 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QCheckBox>
 #include <QColorDialog>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QCloseEvent>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -29,6 +33,7 @@
 #include <QFileDialog>
 #include <QFile>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHash>
@@ -272,6 +277,208 @@ class DiagnosticsPanel : public QWidget {
   QTimer* m_timer = nullptr;
 };
 
+/// @brief 偏好设置对话框：集中管理全局默认值
+class PreferencesDialog : public QDialog {
+ public:
+  PreferencesDialog(const MainWindow::GlobalPreferences& prefs, QWidget* parent,
+                    std::function<void()> editMaterial,
+                    std::function<void()> editLights)
+      : QDialog(parent) {
+    setWindowTitle("Preferences");
+    resize(430, 660);
+
+    auto* layout = new QVBoxLayout(this);
+
+    auto* renderGroup = new QGroupBox("Rendering", this);
+    auto* renderForm = new QFormLayout(renderGroup);
+    m_renderMode = new QComboBox(renderGroup);
+    m_renderMode->addItems(
+        {"Phong", "Wireframe", "Vertex Normals", "Face Normals",
+         "Vertex Normals Visualization", "Flat Shading", "PBR",
+         "Shadow Mapping", "Skybox", "Selection", "Clipping Plane",
+         "Split Screen"});
+    renderForm->addRow("Render mode", m_renderMode);
+    m_displayStyle = new QComboBox(renderGroup);
+    m_displayStyle->addItems(
+        {"Shaded", "Wireframe", "Wire-Shaded", "Realistic"});
+    renderForm->addRow("Display style", m_displayStyle);
+    m_msaa = new QComboBox(renderGroup);
+    m_msaa->addItem("Off (1)", 1);
+    m_msaa->addItem("2x", 2);
+    m_msaa->addItem("4x", 4);
+    m_msaa->addItem("8x", 8);
+    renderForm->addRow("MSAA", m_msaa);
+    m_exposure = new QDoubleSpinBox(renderGroup);
+    m_exposure->setRange(0.05, 8.0);
+    m_exposure->setSingleStep(0.05);
+    m_exposure->setDecimals(2);
+    renderForm->addRow("Exposure", m_exposure);
+    m_fxaa = new QCheckBox("FXAA", renderGroup);
+    m_ao = new QCheckBox("Depth AO", renderGroup);
+    m_bloom = new QCheckBox("Bloom", renderGroup);
+    m_vignette = new QCheckBox("Vignette", renderGroup);
+    m_outline = new QCheckBox("Depth Outline", renderGroup);
+    m_tonemap = new QCheckBox("Tone Mapping (ACES)", renderGroup);
+    renderForm->addRow(m_fxaa);
+    renderForm->addRow(m_ao);
+    renderForm->addRow(m_bloom);
+    renderForm->addRow(m_vignette);
+    renderForm->addRow(m_outline);
+    renderForm->addRow(m_tonemap);
+    layout->addWidget(renderGroup);
+
+    auto* sceneGroup = new QGroupBox("Scene", this);
+    auto* sceneForm = new QFormLayout(sceneGroup);
+    m_axis = new QCheckBox("Show axis", sceneGroup);
+    m_grid = new QCheckBox("Show ground grid", sceneGroup);
+    sceneForm->addRow(m_axis);
+    sceneForm->addRow(m_grid);
+    m_bgTopButton = new QPushButton(sceneGroup);
+    m_bgBottomButton = new QPushButton(sceneGroup);
+    sceneForm->addRow("Background top", m_bgTopButton);
+    sceneForm->addRow("Background bottom", m_bgBottomButton);
+    connect(m_bgTopButton, &QPushButton::clicked, this, [this]() {
+      const QColor color =
+          QColorDialog::getColor(m_bgTopColor, this, "Background Top");
+      if (color.isValid()) {
+        m_bgTopColor = color;
+        updateColorButton(m_bgTopButton, color);
+      }
+    });
+    connect(m_bgBottomButton, &QPushButton::clicked, this, [this]() {
+      const QColor color =
+          QColorDialog::getColor(m_bgBottomColor, this, "Background Bottom");
+      if (color.isValid()) {
+        m_bgBottomColor = color;
+        updateColorButton(m_bgBottomButton, color);
+      }
+    });
+    layout->addWidget(sceneGroup);
+
+    auto* interactGroup = new QGroupBox("Interaction", this);
+    auto* interactForm = new QFormLayout(interactGroup);
+    m_unit = new QComboBox(interactGroup);
+    m_unit->addItems({"Millimeters", "Centimeters", "Meters", "Inches"});
+    interactForm->addRow("Measurement unit", m_unit);
+    m_gizmoMode = new QComboBox(interactGroup);
+    m_gizmoMode->addItems({"Move", "Rotate", "Scale"});
+    interactForm->addRow("Gizmo mode", m_gizmoMode);
+    m_gizmoLocal = new QCheckBox("Local axes", interactGroup);
+    interactForm->addRow(m_gizmoLocal);
+    layout->addWidget(interactGroup);
+
+    auto* materialRow = new QHBoxLayout();
+    auto* materialButton = new QPushButton("Edit Material...", this);
+    auto* lightButton = new QPushButton("Edit Lights...", this);
+    materialRow->addWidget(materialButton);
+    materialRow->addWidget(lightButton);
+    materialRow->addStretch();
+    layout->addLayout(materialRow);
+    connect(materialButton, &QPushButton::clicked, this,
+            [editMaterial]() { editMaterial(); });
+    connect(lightButton, &QPushButton::clicked, this,
+            [editLights]() { editLights(); });
+
+    layout->addStretch();
+
+    auto* bottomRow = new QHBoxLayout();
+    auto* resetButton = new QPushButton("Reset Defaults", this);
+    bottomRow->addWidget(resetButton);
+    bottomRow->addStretch();
+    auto* buttons = new QDialogButtonBox(
+        QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    bottomRow->addWidget(buttons);
+    layout->addLayout(bottomRow);
+    connect(resetButton, &QPushButton::clicked, this,
+            [this]() { setPreferences(MainWindow::GlobalPreferences()); });
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+    setPreferences(prefs);
+  }
+
+  void setPreferences(const MainWindow::GlobalPreferences& prefs) {
+    m_renderMode->setCurrentIndex(qBound(0, prefs.renderMode, 11));
+    m_displayStyle->setCurrentIndex(qBound(0, prefs.displayStyle, 3));
+    const int msaaIndex = m_msaa->findData(prefs.msaa);
+    m_msaa->setCurrentIndex(msaaIndex >= 0 ? msaaIndex : 0);
+    m_exposure->setValue(double(prefs.exposure));
+    m_fxaa->setChecked(prefs.fxaa);
+    m_ao->setChecked(prefs.ao);
+    m_bloom->setChecked(prefs.bloom);
+    m_vignette->setChecked(prefs.vignette);
+    m_outline->setChecked(prefs.outline);
+    m_tonemap->setChecked(prefs.tonemap);
+    m_axis->setChecked(prefs.axis);
+    m_grid->setChecked(prefs.grid);
+    m_bgTopColor = QColor::fromRgbF(prefs.bgTop.x(), prefs.bgTop.y(),
+                                    prefs.bgTop.z());
+    m_bgBottomColor = QColor::fromRgbF(prefs.bgBottom.x(),
+                                       prefs.bgBottom.y(),
+                                       prefs.bgBottom.z());
+    updateColorButton(m_bgTopButton, m_bgTopColor);
+    updateColorButton(m_bgBottomButton, m_bgBottomColor);
+    m_unit->setCurrentIndex(qBound(0, prefs.measureUnit, 3));
+    m_gizmoMode->setCurrentIndex(qBound(0, prefs.gizmoMode, 2));
+    m_gizmoLocal->setChecked(prefs.gizmoLocal);
+  }
+
+  MainWindow::GlobalPreferences preferences() const {
+    MainWindow::GlobalPreferences prefs;
+    prefs.renderMode = m_renderMode->currentIndex();
+    prefs.displayStyle = m_displayStyle->currentIndex();
+    prefs.msaa = m_msaa->currentData().toInt();
+    prefs.exposure = float(m_exposure->value());
+    prefs.fxaa = m_fxaa->isChecked();
+    prefs.ao = m_ao->isChecked();
+    prefs.bloom = m_bloom->isChecked();
+    prefs.vignette = m_vignette->isChecked();
+    prefs.outline = m_outline->isChecked();
+    prefs.tonemap = m_tonemap->isChecked();
+    prefs.axis = m_axis->isChecked();
+    prefs.grid = m_grid->isChecked();
+    prefs.bgTop = QVector3D(float(m_bgTopColor.redF()),
+                            float(m_bgTopColor.greenF()),
+                            float(m_bgTopColor.blueF()));
+    prefs.bgBottom = QVector3D(float(m_bgBottomColor.redF()),
+                               float(m_bgBottomColor.greenF()),
+                               float(m_bgBottomColor.blueF()));
+    prefs.measureUnit = m_unit->currentIndex();
+    prefs.gizmoMode = m_gizmoMode->currentIndex();
+    prefs.gizmoLocal = m_gizmoLocal->isChecked();
+    return prefs;
+  }
+
+ private:
+  void updateColorButton(QPushButton* button, const QColor& color) {
+    button->setText(color.name().toUpper());
+    button->setStyleSheet(
+        QString("background-color: %1; color: %2;")
+            .arg(color.name(),
+                 (color.lightnessF() > 0.5 ? "black" : "white")));
+  }
+
+  QComboBox* m_renderMode = nullptr;
+  QComboBox* m_displayStyle = nullptr;
+  QComboBox* m_msaa = nullptr;
+  QDoubleSpinBox* m_exposure = nullptr;
+  QCheckBox* m_fxaa = nullptr;
+  QCheckBox* m_ao = nullptr;
+  QCheckBox* m_bloom = nullptr;
+  QCheckBox* m_vignette = nullptr;
+  QCheckBox* m_outline = nullptr;
+  QCheckBox* m_tonemap = nullptr;
+  QCheckBox* m_axis = nullptr;
+  QCheckBox* m_grid = nullptr;
+  QPushButton* m_bgTopButton = nullptr;
+  QPushButton* m_bgBottomButton = nullptr;
+  QColor m_bgTopColor;
+  QColor m_bgBottomColor;
+  QComboBox* m_unit = nullptr;
+  QComboBox* m_gizmoMode = nullptr;
+  QCheckBox* m_gizmoLocal = nullptr;
+};
+
 namespace {
 
 /// @brief 对象变换撤销命令
@@ -494,6 +701,7 @@ MainWindow::MeshParams decomposeParams(const QMatrix4x4& m) {
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent) {
+    loadGlobalPreferences();
     setupUI();
     setupMenus();
     setupObjectDock();
@@ -506,10 +714,21 @@ MainWindow::MainWindow(QWidget* parent)
     // 支持从资源管理器拖放模型文件到窗口
     setAcceptDrops(true);
 
-    setRenderMode(0);
+    syncUiToCurrentDocument();
     statusBar()->showMessage("Ready");
     setWindowTitle("ModelViewer Qt6 RHI");
-    resize(1280, 860);
+    QSettings windowSettings;
+    const QByteArray geometry =
+        windowSettings.value("window/geometry").toByteArray();
+    if (!geometry.isEmpty()) {
+        restoreGeometry(geometry);
+    } else {
+        resize(1280, 860);
+    }
+    const QByteArray state = windowSettings.value("window/state").toByteArray();
+    if (!state.isEmpty()) {
+        restoreState(state);
+    }
 
     loadPlugins();
     loadNativePlugins();
@@ -522,6 +741,15 @@ MainWindow::~MainWindow() {
     if (m_collab) {
         m_collab->disconnectSession();
     }
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    saveGlobalPreferences();
+    QSettings settings;
+    settings.setValue("window/geometry", saveGeometry());
+    settings.setValue("window/state", saveState());
+    settings.sync();
+    QMainWindow::closeEvent(event);
 }
 
 void MainWindow::setupUI() {
@@ -541,9 +769,13 @@ int MainWindow::createDocument(const QString& label) {
     if (m_currentDoc >= 0) {
         saveCurrentDocumentState();
     }
+    if (m_rhiWidget) {
+        saveGlobalPreferences();
+    }
 
     Document doc;
     doc.view = new RhiWidget(m_tabs);
+    applyGlobalPreferences(doc.view);
     doc.undoStack = new QUndoStack(this);
     doc.undoStack->setUndoLimit(100);
     m_documents.append(doc);
@@ -775,6 +1007,28 @@ void MainWindow::syncUiToCurrentDocument() {
     setMultiView(m_rhiWidget->isMultiView());
     setAxisVisible(m_rhiWidget->isAxisVisible());
     setGridVisible(m_rhiWidget->isGridVisible());
+    if (m_aaGroup) {
+        for (QAction* action : m_aaGroup->actions()) {
+            if (action->data().toInt() == m_rhiWidget->msaaSampleCount()) {
+                const QSignalBlocker blocker(action);
+                action->setChecked(true);
+                break;
+            }
+        }
+    }
+    auto syncCheck = [this](QAction* action, bool checked) {
+        if (!action) {
+            return;
+        }
+        const QSignalBlocker blocker(action);
+        action->setChecked(checked);
+    };
+    syncCheck(m_actionFxaa, m_rhiWidget->isFxaaEnabled());
+    syncCheck(m_actionAo, m_rhiWidget->isAoEnabled());
+    syncCheck(m_actionBloom, m_rhiWidget->isBloomEnabled());
+    syncCheck(m_actionVignette, m_rhiWidget->isVignetteEnabled());
+    syncCheck(m_actionOutline, m_rhiWidget->isOutlineEnabled());
+    syncCheck(m_actionTonemap, m_rhiWidget->isToneMappingEnabled());
     setToolMode(int(m_rhiWidget->toolMode()));
     onProjectionChanged(m_rhiWidget->isOrthographic());
 }
@@ -971,6 +1225,7 @@ void MainWindow::setupMenus() {
     // ── 抗锯齿（MSAA）──────────────────────────────────────
     QMenu* aaMenu = viewMenu->addMenu("Anti-&Aliasing");
     auto* aaGroup = new QActionGroup(this);
+    m_aaGroup = aaGroup;
     aaGroup->setExclusive(true);
     const struct {
         const char* text;
@@ -1002,19 +1257,19 @@ void MainWindow::setupMenus() {
     connect(m_actionAo, &QAction::toggled, this, &MainWindow::setAoEnabled);
 
     postMenu->addSeparator();
-    QAction* bloomAction = postMenu->addAction("&Bloom");
-    bloomAction->setCheckable(true);
-    connect(bloomAction, &QAction::toggled, this, [this](bool enabled) {
+    m_actionBloom = postMenu->addAction("&Bloom");
+    m_actionBloom->setCheckable(true);
+    connect(m_actionBloom, &QAction::toggled, this, [this](bool enabled) {
         m_rhiWidget->setBloomEnabled(enabled);
     });
-    QAction* vignetteAction = postMenu->addAction("&Vignette");
-    vignetteAction->setCheckable(true);
-    connect(vignetteAction, &QAction::toggled, this, [this](bool enabled) {
+    m_actionVignette = postMenu->addAction("&Vignette");
+    m_actionVignette->setCheckable(true);
+    connect(m_actionVignette, &QAction::toggled, this, [this](bool enabled) {
         m_rhiWidget->setVignetteEnabled(enabled);
     });
-    QAction* outlineAction = postMenu->addAction("Depth &Outline");
-    outlineAction->setCheckable(true);
-    connect(outlineAction, &QAction::toggled, this, [this](bool enabled) {
+    m_actionOutline = postMenu->addAction("Depth &Outline");
+    m_actionOutline->setCheckable(true);
+    connect(m_actionOutline, &QAction::toggled, this, [this](bool enabled) {
         m_rhiWidget->setOutlineEnabled(enabled);
     });
 
@@ -1437,6 +1692,11 @@ void MainWindow::setupMenus() {
     });
 
     toolsMenu->addSeparator();
+
+    QAction* preferencesAction = toolsMenu->addAction("&Preferences...");
+    preferencesAction->setShortcut(QKeySequence("Ctrl+,"));
+    connect(preferencesAction, &QAction::triggered, this,
+            &MainWindow::onPreferences);
 
     QAction* associationsAction = toolsMenu->addAction("File &Associations...");
     connect(associationsAction, &QAction::triggered, this,
@@ -2804,6 +3064,284 @@ bool MainWindow::applyFileAssociations(bool enable, QString* error) {
     }
     return false;
 #endif
+}
+
+void MainWindow::loadGlobalPreferences() {
+    QSettings settings;
+    const Material defaultMaterial;
+    const Light defaultLight;
+
+    auto colorFrom = [](const QVector3D& v) {
+        return QColor::fromRgbF(v.x(), v.y(), v.z());
+    };
+    auto toVector = [](const QColor& c) {
+        return QVector3D(float(c.redF()), float(c.greenF()), float(c.blueF()));
+    };
+    auto readColor = [&settings, &colorFrom, &toVector](
+                         const QString& key, const QVector3D& fallback) {
+        return toVector(settings.value(key, colorFrom(fallback)).value<QColor>());
+    };
+
+    m_prefs = GlobalPreferences();
+    m_prefs.renderMode = settings.value("preferences/renderMode", 0).toInt();
+    m_prefs.displayStyle =
+        settings.value("preferences/displayStyle", 0).toInt();
+    m_prefs.msaa = settings.value("preferences/msaa", 1).toInt();
+    m_prefs.fxaa = settings.value("preferences/fxaa", false).toBool();
+    m_prefs.ao = settings.value("preferences/ao", false).toBool();
+    m_prefs.tonemap = settings.value("preferences/tonemap", false).toBool();
+    m_prefs.exposure =
+        settings.value("preferences/exposure", 0.45).toFloat();
+    m_prefs.bloom = settings.value("preferences/bloom", false).toBool();
+    m_prefs.vignette = settings.value("preferences/vignette", false).toBool();
+    m_prefs.outline = settings.value("preferences/outline", false).toBool();
+    m_prefs.bgTop = readColor("preferences/bgTop", m_prefs.bgTop);
+    m_prefs.bgBottom = readColor("preferences/bgBottom", m_prefs.bgBottom);
+    m_prefs.axis = settings.value("preferences/axis", false).toBool();
+    m_prefs.grid = settings.value("preferences/grid", false).toBool();
+
+    m_prefs.material.ambient =
+        readColor("preferences/material/ambient", defaultMaterial.ambient);
+    m_prefs.material.diffuse =
+        readColor("preferences/material/diffuse", defaultMaterial.diffuse);
+    m_prefs.material.specular =
+        readColor("preferences/material/specular", defaultMaterial.specular);
+    m_prefs.material.shininess =
+        settings.value("preferences/material/shininess",
+                       defaultMaterial.shininess).toFloat();
+    m_prefs.material.metallic =
+        settings.value("preferences/material/metallic",
+                       defaultMaterial.metallic).toFloat();
+    m_prefs.material.roughness =
+        settings.value("preferences/material/roughness",
+                       defaultMaterial.roughness).toFloat();
+    m_prefs.material.opacity =
+        settings.value("preferences/material/opacity",
+                       defaultMaterial.opacity).toFloat();
+    m_prefs.material.alphaMode =
+        settings.value("preferences/material/alphaMode",
+                       defaultMaterial.alphaMode).toInt();
+    m_prefs.material.alphaCutoff =
+        settings.value("preferences/material/alphaCutoff",
+                       defaultMaterial.alphaCutoff).toFloat();
+    m_prefs.material.normalScale =
+        settings.value("preferences/material/normalScale",
+                       defaultMaterial.normalScale).toFloat();
+    m_prefs.material.normalFlipY =
+        settings.value("preferences/material/normalFlipY",
+                       defaultMaterial.normalFlipY).toBool();
+
+    const int lightCount =
+        settings.value("preferences/lightCount", 1).toInt();
+    m_prefs.lights.clear();
+    for (int i = 0; i < lightCount; ++i) {
+        const QString prefix = QString("preferences/light%1/").arg(i);
+        Light light;
+        light.type = LightType(
+            settings.value(prefix + "type", int(defaultLight.type)).toInt());
+        light.position = QVector3D(
+            settings.value(prefix + "px", defaultLight.position.x()).toFloat(),
+            settings.value(prefix + "py", defaultLight.position.y()).toFloat(),
+            settings.value(prefix + "pz", defaultLight.position.z()).toFloat());
+        light.direction = QVector3D(
+            settings.value(prefix + "dx", defaultLight.direction.x()).toFloat(),
+            settings.value(prefix + "dy", defaultLight.direction.y()).toFloat(),
+            settings.value(prefix + "dz", defaultLight.direction.z()).toFloat());
+        light.color = QVector3D(
+            settings.value(prefix + "cr", defaultLight.color.x()).toFloat(),
+            settings.value(prefix + "cg", defaultLight.color.y()).toFloat(),
+            settings.value(prefix + "cb", defaultLight.color.z()).toFloat());
+        light.intensity =
+            settings.value(prefix + "intensity",
+                           defaultLight.intensity).toFloat();
+        light.range =
+            settings.value(prefix + "range", defaultLight.range).toFloat();
+        light.innerConeDegrees =
+            settings.value(prefix + "inner",
+                           defaultLight.innerConeDegrees).toFloat();
+        light.outerConeDegrees =
+            settings.value(prefix + "outer",
+                           defaultLight.outerConeDegrees).toFloat();
+        light.enabled =
+            settings.value(prefix + "enabled", defaultLight.enabled).toBool();
+        light.castShadow =
+            settings.value(prefix + "castShadow",
+                           defaultLight.castShadow).toBool();
+        m_prefs.lights.append(light);
+    }
+    if (m_prefs.lights.isEmpty()) {
+        m_prefs.lights.append(Light());
+    }
+
+    const QVariantList clip =
+        settings.value("preferences/clipPlane").toList();
+    if (clip.size() == 4) {
+        m_prefs.clipPlane = QVector4D(clip[0].toFloat(), clip[1].toFloat(),
+                                      clip[2].toFloat(), clip[3].toFloat());
+    }
+
+    m_prefs.measureUnit =
+        settings.value("preferences/measureUnit", 2).toInt();
+    m_prefs.gizmoMode = settings.value("preferences/gizmoMode", 0).toInt();
+    m_prefs.gizmoLocal =
+        settings.value("preferences/gizmoLocal", false).toBool();
+}
+
+MainWindow::GlobalPreferences MainWindow::currentPreferences() const {
+    GlobalPreferences prefs = m_prefs;
+    if (!m_rhiWidget) {
+        return prefs;
+    }
+    prefs.renderMode = m_rhiWidget->renderMode();
+    prefs.displayStyle = m_rhiWidget->displayStyle();
+    prefs.msaa = m_rhiWidget->msaaSampleCount();
+    prefs.fxaa = m_rhiWidget->isFxaaEnabled();
+    prefs.ao = m_rhiWidget->isAoEnabled();
+    prefs.tonemap = m_rhiWidget->isToneMappingEnabled();
+    prefs.exposure = m_rhiWidget->exposure();
+    prefs.bloom = m_rhiWidget->isBloomEnabled();
+    prefs.vignette = m_rhiWidget->isVignetteEnabled();
+    prefs.outline = m_rhiWidget->isOutlineEnabled();
+    prefs.bgTop = m_rhiWidget->backgroundTopColor();
+    prefs.bgBottom = m_rhiWidget->backgroundBottomColor();
+    prefs.axis = m_rhiWidget->isAxisVisible();
+    prefs.grid = m_rhiWidget->isGridVisible();
+    prefs.clipPlane = m_rhiWidget->clippingPlane();
+    prefs.material = m_rhiWidget->getMaterial();
+    prefs.lights = m_rhiWidget->lights();
+    prefs.measureUnit = m_rhiWidget->measureUnit();
+    prefs.gizmoMode = int(m_rhiWidget->gizmoMode());
+    prefs.gizmoLocal = m_rhiWidget->isGizmoLocalSpace();
+    return prefs;
+}
+
+void MainWindow::saveGlobalPreferences() {
+    m_prefs = currentPreferences();
+    QSettings settings;
+    auto colorOf = [](const QVector3D& v) {
+        return QColor::fromRgbF(v.x(), v.y(), v.z());
+    };
+    settings.setValue("preferences/renderMode", m_prefs.renderMode);
+    settings.setValue("preferences/displayStyle", m_prefs.displayStyle);
+    settings.setValue("preferences/msaa", m_prefs.msaa);
+    settings.setValue("preferences/fxaa", m_prefs.fxaa);
+    settings.setValue("preferences/ao", m_prefs.ao);
+    settings.setValue("preferences/tonemap", m_prefs.tonemap);
+    settings.setValue("preferences/exposure", double(m_prefs.exposure));
+    settings.setValue("preferences/bloom", m_prefs.bloom);
+    settings.setValue("preferences/vignette", m_prefs.vignette);
+    settings.setValue("preferences/outline", m_prefs.outline);
+    settings.setValue("preferences/bgTop", colorOf(m_prefs.bgTop));
+    settings.setValue("preferences/bgBottom", colorOf(m_prefs.bgBottom));
+    settings.setValue("preferences/axis", m_prefs.axis);
+    settings.setValue("preferences/grid", m_prefs.grid);
+    settings.setValue("preferences/clipPlane",
+                      QVariantList{double(m_prefs.clipPlane.x()),
+                                   double(m_prefs.clipPlane.y()),
+                                   double(m_prefs.clipPlane.z()),
+                                   double(m_prefs.clipPlane.w())});
+
+    settings.setValue("preferences/material/ambient", colorOf(m_prefs.material.ambient));
+    settings.setValue("preferences/material/diffuse", colorOf(m_prefs.material.diffuse));
+    settings.setValue("preferences/material/specular", colorOf(m_prefs.material.specular));
+    settings.setValue("preferences/material/shininess", double(m_prefs.material.shininess));
+    settings.setValue("preferences/material/metallic", double(m_prefs.material.metallic));
+    settings.setValue("preferences/material/roughness", double(m_prefs.material.roughness));
+    settings.setValue("preferences/material/opacity", double(m_prefs.material.opacity));
+    settings.setValue("preferences/material/alphaMode", m_prefs.material.alphaMode);
+    settings.setValue("preferences/material/alphaCutoff", double(m_prefs.material.alphaCutoff));
+    settings.setValue("preferences/material/normalScale", double(m_prefs.material.normalScale));
+    settings.setValue("preferences/material/normalFlipY", m_prefs.material.normalFlipY);
+
+    settings.setValue("preferences/lightCount", m_prefs.lights.size());
+    for (int i = 0; i < m_prefs.lights.size(); ++i) {
+        const Light& light = m_prefs.lights[i];
+        const QString prefix = QString("preferences/light%1/").arg(i);
+        settings.setValue(prefix + "type", int(light.type));
+        settings.setValue(prefix + "px", double(light.position.x()));
+        settings.setValue(prefix + "py", double(light.position.y()));
+        settings.setValue(prefix + "pz", double(light.position.z()));
+        settings.setValue(prefix + "dx", double(light.direction.x()));
+        settings.setValue(prefix + "dy", double(light.direction.y()));
+        settings.setValue(prefix + "dz", double(light.direction.z()));
+        settings.setValue(prefix + "cr", double(light.color.x()));
+        settings.setValue(prefix + "cg", double(light.color.y()));
+        settings.setValue(prefix + "cb", double(light.color.z()));
+        settings.setValue(prefix + "intensity", double(light.intensity));
+        settings.setValue(prefix + "range", double(light.range));
+        settings.setValue(prefix + "inner", double(light.innerConeDegrees));
+        settings.setValue(prefix + "outer", double(light.outerConeDegrees));
+        settings.setValue(prefix + "enabled", light.enabled);
+        settings.setValue(prefix + "castShadow", light.castShadow);
+    }
+
+    settings.setValue("preferences/measureUnit", m_prefs.measureUnit);
+    settings.setValue("preferences/gizmoMode", m_prefs.gizmoMode);
+    settings.setValue("preferences/gizmoLocal", m_prefs.gizmoLocal);
+    settings.sync();
+}
+
+void MainWindow::applyGlobalPreferences(RhiWidget* view) {
+    if (!view) {
+        return;
+    }
+    view->setRenderMode(m_prefs.renderMode);
+    view->setDisplayStyle(m_prefs.displayStyle);
+    view->setMsaaSampleCount(m_prefs.msaa);
+    view->setPostProcessing(m_prefs.fxaa, m_prefs.ao);
+    view->setToneMapping(m_prefs.tonemap);
+    view->setExposure(m_prefs.exposure);
+    view->setBloomEnabled(m_prefs.bloom);
+    view->setVignetteEnabled(m_prefs.vignette);
+    view->setOutlineEnabled(m_prefs.outline);
+    view->setBackgroundColors(m_prefs.bgTop, m_prefs.bgBottom);
+    view->setAxisVisible(m_prefs.axis);
+    view->setGridVisible(m_prefs.grid);
+    view->setClippingPlane(m_prefs.clipPlane);
+    view->setMaterial(m_prefs.material);
+    view->setLights(m_prefs.lights);
+    view->setMeasureUnit(m_prefs.measureUnit);
+    view->setGizmoMode(
+        RhiWidget::GizmoMode(qBound(0, m_prefs.gizmoMode, 2)));
+    view->setGizmoLocalSpace(m_prefs.gizmoLocal);
+}
+
+void MainWindow::onPreferences() {
+    if (!m_rhiWidget) {
+        return;
+    }
+    const GlobalPreferences current = currentPreferences();
+    PreferencesDialog dialog(
+        current, this, [this]() { onMaterialSettings(); },
+        [this]() { onLightSettings(); });
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    GlobalPreferences prefs = dialog.preferences();
+    m_rhiWidget->setRenderMode(prefs.renderMode);
+    m_rhiWidget->setDisplayStyle(prefs.displayStyle);
+    m_rhiWidget->setMsaaSampleCount(prefs.msaa);
+    m_rhiWidget->setPostProcessing(prefs.fxaa, prefs.ao);
+    m_rhiWidget->setToneMapping(prefs.tonemap);
+    m_rhiWidget->setExposure(prefs.exposure);
+    m_rhiWidget->setBloomEnabled(prefs.bloom);
+    m_rhiWidget->setVignetteEnabled(prefs.vignette);
+    m_rhiWidget->setOutlineEnabled(prefs.outline);
+    m_rhiWidget->setBackgroundColors(prefs.bgTop, prefs.bgBottom);
+    m_rhiWidget->setAxisVisible(prefs.axis);
+    m_rhiWidget->setGridVisible(prefs.grid);
+    m_rhiWidget->setMeasureUnit(prefs.measureUnit);
+    m_rhiWidget->setGizmoMode(
+        RhiWidget::GizmoMode(qBound(0, prefs.gizmoMode, 2)));
+    m_rhiWidget->setGizmoLocalSpace(prefs.gizmoLocal);
+
+    prefs.material = m_rhiWidget->getMaterial();
+    prefs.lights = m_rhiWidget->lights();
+    prefs.clipPlane = m_rhiWidget->clippingPlane();
+    m_prefs = prefs;
+    saveGlobalPreferences();
+    syncUiToCurrentDocument();
 }
 
 QAction* MainWindow::modeAction(int mode) const {

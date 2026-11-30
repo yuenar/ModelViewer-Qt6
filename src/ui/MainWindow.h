@@ -24,9 +24,11 @@
 #include <QStringList>
 #include <QVector>
 #include <QVector3D>
+#include <QVector4D>
 #include "../core/CpuMesh.h"
 #include "../core/Animation.h"
 #include "../core/Material.h"
+#include "../core/Light.h"
 
 class QAction;
 class QActionGroup;
@@ -43,6 +45,7 @@ class QTreeWidgetItem;
 class QUndoStack;
 class QTimer;
 class QJsonObject;
+class QCloseEvent;
 class ScriptConsole;
 class CollabSession;
 class PluginManager;
@@ -84,6 +87,30 @@ class MainWindow : public QMainWindow {
     QMatrix4x4 local;
     bool visible = true;
     Material material;
+  };
+
+  /// @brief 全局偏好（新文档默认值，按 QSettings 持久化）
+  struct GlobalPreferences {
+    int renderMode = 0;
+    int displayStyle = 0;
+    int msaa = 1;
+    bool fxaa = false;
+    bool ao = false;
+    bool tonemap = false;
+    float exposure = 0.45f;
+    bool bloom = false;
+    bool vignette = false;
+    bool outline = false;
+    QVector3D bgTop{0.2f, 0.2f, 0.3f};
+    QVector3D bgBottom{0.1f, 0.1f, 0.15f};
+    bool axis = false;
+    bool grid = false;
+    QVector4D clipPlane{-1.0f, 0.0f, 0.0f, 0.0f};
+    Material material;
+    QVector<Light> lights = {Light()};
+    int measureUnit = 2;
+    int gizmoMode = 0;
+    bool gizmoLocal = false;
   };
   explicit MainWindow(QWidget* parent = nullptr);
   ~MainWindow() override;
@@ -169,6 +196,7 @@ class MainWindow : public QMainWindow {
   /// @brief 从资源管理器拖入模型文件
   void dragEnterEvent(QDragEnterEvent* event) override;
   void dropEvent(QDropEvent* event) override;
+  void closeEvent(QCloseEvent* event) override;
 
  private slots:
   void onOpenFile();
@@ -209,6 +237,7 @@ class MainWindow : public QMainWindow {
   void onRenameObject();
   void onDeleteObject();
   void onFileAssociations();
+  void onPreferences();
 
  private:
   struct Document {
@@ -243,6 +272,10 @@ class MainWindow : public QMainWindow {
   bool saveProjectInternal(bool saveAs, bool packAssets);
   /// @brief 注册/移除当前用户级的文件关联（Windows Open with 列表）
   bool applyFileAssociations(bool enable, QString* error);
+  void loadGlobalPreferences();
+  void saveGlobalPreferences();
+  GlobalPreferences currentPreferences() const;
+  void applyGlobalPreferences(RhiWidget* view);
   QVector<MeshEditState> captureMeshStates(const QVector<int>& indices) const;
   void pushMeshStateCommand(const QVector<MeshEditState>& before,
                             const QString& text);
@@ -287,6 +320,10 @@ class MainWindow : public QMainWindow {
   QAction* m_actionFxaa = nullptr;
   QAction* m_actionAo = nullptr;
   QAction* m_actionTonemap = nullptr;
+  QAction* m_actionBloom = nullptr;
+  QAction* m_actionVignette = nullptr;
+  QAction* m_actionOutline = nullptr;
+  QActionGroup* m_aaGroup = nullptr;
   QAction* m_openAction = nullptr;
   QMenu* m_recentMenu = nullptr;
 
@@ -320,6 +357,7 @@ class MainWindow : public QMainWindow {
   QElapsedTimer m_loadClock;
   QDockWidget* m_diagnosticsDock = nullptr;
   DiagnosticsPanel* m_diagnosticsPanel = nullptr;
+  GlobalPreferences m_prefs;
 
   QTimer* m_syncTimer = nullptr;
   QString m_syncPath;

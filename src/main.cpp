@@ -37,6 +37,7 @@
 /// --delay <ms>         截图延迟
 int main(int argc, char* argv[]) {
   QApplication app(argc, argv);
+  QApplication::setOrganizationName("ModelViewerProject");
   QApplication::setApplicationName("ModelViewer");
   QApplication::setApplicationVersion("1.1.0");
 
