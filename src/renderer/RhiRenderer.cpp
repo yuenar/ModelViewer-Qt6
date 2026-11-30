@@ -8,11 +8,60 @@
 #include <QHash>
 #include <QHashFunctions>
 #include <QPainter>
+#include <QtCore/qfloat16.h>
 #include <QtMath>
 #include <algorithm>
 #include <cstring>
 
 namespace {
+
+/// @brief 线性 RGBA 浮点像素编码为 RGBA16F 字节流
+QByteArray encodeRgba16f(const QVector<float>& pixels) {
+    QVector<qfloat16> half;
+    half.resize(pixels.size());
+    for (qsizetype i = 0; i < pixels.size(); ++i) {
+        half[i] = qfloat16(pixels[i]);
+    }
+    return QByteArray(reinterpret_cast<const char*>(half.constData()),
+                      int(half.size() * sizeof(qfloat16)));
+}
+
+/// @brief 线性 RGBA 浮点像素编码为 RGBA8（HDR 值被截断到 0..1）
+QByteArray encodeRgba8(const QVector<float>& pixels) {
+    QByteArray bytes(pixels.size(), Qt::Uninitialized);
+    uchar* dst = reinterpret_cast<uchar*>(bytes.data());
+    for (qsizetype i = 0; i < pixels.size(); ++i) {
+        const float value = qBound(0.0f, pixels[i], 1.0f);
+        dst[i] = uchar(qRound(value * 255.0f));
+    }
+    return bytes;
+}
+
+/// @brief 盒式滤波生成下一级 mip（尺寸减半）
+QVector<float> downsampleLevel(const QVector<float>& src, int width,
+                               int height, int* outWidth, int* outHeight) {
+    const int w = qMax(1, width / 2);
+    const int h = qMax(1, height / 2);
+    *outWidth = w;
+    *outHeight = h;
+    QVector<float> dst(qsizetype(w) * h * 4, 0.0f);
+    for (int y = 0; y < h; ++y) {
+        const int y0 = qMin(y * 2, height - 1);
+        const int y1 = qMin(y * 2 + 1, height - 1);
+        const float* row0 = src.constData() + (qint64(y0) * width) * 4;
+        const float* row1 = src.constData() + (qint64(y1) * width) * 4;
+        float* out = dst.data() + (qint64(y) * w) * 4;
+        for (int x = 0; x < w; ++x) {
+            const int x0 = qMin(x * 2, width - 1);
+            const int x1 = qMin(x * 2 + 1, width - 1);
+            for (int c = 0; c < 4; ++c) {
+                out[x * 4 + c] = 0.25f * (row0[x0 * 4 + c] + row0[x1 * 4 + c] +
+                                          row1[x0 * 4 + c] + row1[x1 * 4 + c]);
+            }
+        }
+    }
+    return dst;
+}
 
 struct AxisVertex {
     QVector3D position;
@@ -108,6 +157,12 @@ void RhiRenderer::releaseResources() {
     destroySceneTarget();
     destroySkyboxGeometry();
     destroyShadowResources();
+    destroyEnvironmentTexture();
+    delete m_envFallbackTexture;
+    delete m_envSampler;
+    m_envFallbackTexture = nullptr;
+    m_envSampler = nullptr;
+    m_envEnabled = false;
     destroyDiffuseTexture();
     destroyLabelResources();
     destroyBuffers();
@@ -254,6 +309,8 @@ void RhiRenderer::createBuffers(QRhiCommandBuffer* cb) {
                                    sizeof(ShadowUBOData));
     m_skyboxUBO = m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
                                    sizeof(SkyboxUBOData));
+    m_envUBO = m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
+                                sizeof(EnvironmentUBOData));
     m_bgVBuf = m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
                                 6 * 2 * sizeof(float));
     m_postUBO = m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
@@ -270,6 +327,7 @@ void RhiRenderer::createBuffers(QRhiCommandBuffer* cb) {
     m_selectionUBO->create();
     m_shadowUBO->create();
     m_skyboxUBO->create();
+    m_envUBO->create();
     m_bgVBuf->create();
     m_postUBO->create();
     m_postVBuf->create();
@@ -301,6 +359,7 @@ void RhiRenderer::destroyBuffers() {
     delete m_selectionUBO;
     delete m_shadowUBO;
     delete m_skyboxUBO;
+    delete m_envUBO;
     delete m_bgVBuf;
     delete m_axisVBuf;
     delete m_gridVBuf;
@@ -435,6 +494,19 @@ void RhiRenderer::createDiffuseTexture() {
     m_defaultMetalRoughTexture->create();
     m_defaultAuxUploadPending = true;
 
+    // 环境贴图采样器与占位纹理只创建一次（加载 HDRI 时只替换 m_envTexture）
+    if (!m_envSampler) {
+        m_envSampler = m_rhi->newSampler(
+            QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear,
+            QRhiSampler::Repeat, QRhiSampler::ClampToEdge);
+        m_envSampler->create();
+    }
+    if (!m_envFallbackTexture) {
+        m_envFallbackTexture = m_rhi->newTexture(
+            QRhiTexture::RGBA8, QSize(1, 1), 1);
+        m_envFallbackTexture->create();
+    }
+
     m_diffuseUploadPending = true;
 }
 
@@ -454,6 +526,117 @@ void RhiRenderer::destroyDiffuseTexture() {
 void RhiRenderer::setDiffuseTexture(const QImage& image) {
     m_diffuseImage = image;
     m_diffuseDirty = true;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  环境贴图（等距柱状投影，线性浮点 + mip 近似预过滤）
+// ══════════════════════════════════════════════════════════════
+
+void RhiRenderer::setEnvironmentMap(const QVector<float>& rgba, int width,
+                                    int height, const QString& source) {
+    if (rgba.isEmpty() || width <= 0 || height <= 0) {
+        clearEnvironmentMap();
+        return;
+    }
+    m_envPixels = rgba;
+    m_envWidth = width;
+    m_envHeight = height;
+    m_envSource = source;
+    m_envEnabled = true;
+    m_envDirty = true;
+}
+
+void RhiRenderer::clearEnvironmentMap() {
+    m_envPixels.clear();
+    m_envPixels.squeeze();
+    m_envWidth = 0;
+    m_envHeight = 0;
+    m_envSource.clear();
+    if (!m_envEnabled && !m_envTexture) {
+        return;
+    }
+    m_envEnabled = false;
+    m_envDirty = true;
+}
+
+void RhiRenderer::createEnvironmentTexture() {
+    destroyEnvironmentTexture();
+    if (!m_rhi || m_envPixels.isEmpty() || m_envWidth <= 0 ||
+        m_envHeight <= 0) {
+        return;
+    }
+
+    const QSize size(m_envWidth, m_envHeight);
+    int levels = QRhi::mipLevelsForSize(size);
+    QRhiTexture::Flags flags;
+    if (levels > 1) {
+        flags |= QRhiTexture::MipMapped;
+    }
+
+    m_envHdr = true;
+    m_envTexture = m_rhi->newTexture(QRhiTexture::RGBA16F, size, levels, flags);
+    bool ok = m_envTexture->create();
+    if (!ok) {
+        // 部分后端/老显卡不支持 RGBA16F 采样，退化为 RGBA8
+        delete m_envTexture;
+        m_envHdr = false;
+        m_envTexture = m_rhi->newTexture(QRhiTexture::RGBA8, size, levels,
+                                         flags);
+        ok = m_envTexture->create();
+    }
+    if (!ok) {
+        qWarning() << "Failed to create environment texture" << size;
+        delete m_envTexture;
+        m_envTexture = nullptr;
+        m_envEnabled = false;
+        return;
+    }
+
+    m_envMipLevels = levels;
+    m_envUploadPending = true;
+}
+
+void RhiRenderer::destroyEnvironmentTexture() {
+    delete m_envTexture;
+    m_envTexture = nullptr;
+    m_envMipLevels = 1;
+    m_envUploadPending = false;
+}
+
+void RhiRenderer::uploadEnvironmentTexture(QRhiResourceUpdateBatch* batch) {
+    if (!m_envUploadPending || !m_envTexture || !batch) {
+        return;
+    }
+
+    QVector<float> level = m_envPixels;
+    int width = m_envWidth;
+    int height = m_envHeight;
+    QVector<QRhiTextureUploadEntry> entries;
+    entries.reserve(m_envMipLevels);
+
+    for (int l = 0; l < m_envMipLevels; ++l) {
+        // QByteArray 版本会复制数据，保证资源更新批次提交前数据有效
+        const QByteArray bytes = m_envHdr ? encodeRgba16f(level)
+                                          : encodeRgba8(level);
+        entries.append(QRhiTextureUploadEntry(
+            0, l, QRhiTextureSubresourceUploadDescription(bytes)));
+        if (l + 1 < m_envMipLevels) {
+            int nextWidth = width;
+            int nextHeight = height;
+            level = downsampleLevel(level, width, height, &nextWidth,
+                                    &nextHeight);
+            width = nextWidth;
+            height = nextHeight;
+        }
+    }
+
+    QRhiTextureUploadDescription desc;
+    desc.setEntries(entries.cbegin(), entries.cend());
+    batch->uploadTexture(m_envTexture, desc);
+
+    m_envUploadPending = false;
+    m_envPixels.clear();
+    m_envPixels.squeeze();
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -575,6 +758,12 @@ QRhiShaderResourceBindings* RhiRenderer::createTexturedSrb(TexturedSrbKind kind,
         5, QRhiShaderResourceBinding::FragmentStage, normalTex, sampler));
     bindings.append(QRhiShaderResourceBinding::sampledTexture(
         6, QRhiShaderResourceBinding::FragmentStage, metalRoughTex, sampler));
+    bindings.append(QRhiShaderResourceBinding::sampledTexture(
+        7, QRhiShaderResourceBinding::FragmentStage,
+        m_envTexture ? m_envTexture : m_envFallbackTexture, m_envSampler));
+    bindings.append(QRhiShaderResourceBinding::uniformBuffer(
+        8, QRhiShaderResourceBinding::FragmentStage, m_envUBO, 0,
+        sizeof(EnvironmentUBOData)));
 
     auto* srb = m_rhi->newShaderResourceBindings();
     srb->setBindings(bindings.cbegin(), bindings.cend());
@@ -982,6 +1171,14 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::sampledTexture(
                 6, QRhiShaderResourceBinding::FragmentStage,
                 m_defaultMetalRoughTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                7, QRhiShaderResourceBinding::FragmentStage,
+                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_envSampler),
+            QRhiShaderResourceBinding::uniformBuffer(
+                8, QRhiShaderResourceBinding::FragmentStage,
+                m_envUBO, 0,
+                sizeof(EnvironmentUBOData)),
     });
     m_phongSrb->create();
 
@@ -1060,6 +1257,14 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::sampledTexture(
                 6, QRhiShaderResourceBinding::FragmentStage,
                 m_defaultMetalRoughTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                7, QRhiShaderResourceBinding::FragmentStage,
+                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_envSampler),
+            QRhiShaderResourceBinding::uniformBuffer(
+                8, QRhiShaderResourceBinding::FragmentStage,
+                m_envUBO, 0,
+                sizeof(EnvironmentUBOData)),
     });
     m_flatSrb->create();
 
@@ -1092,6 +1297,14 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::sampledTexture(
                 6, QRhiShaderResourceBinding::FragmentStage,
                 m_defaultMetalRoughTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                7, QRhiShaderResourceBinding::FragmentStage,
+                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_envSampler),
+            QRhiShaderResourceBinding::uniformBuffer(
+                8, QRhiShaderResourceBinding::FragmentStage,
+                m_envUBO, 0,
+                sizeof(EnvironmentUBOData)),
     });
     m_pbrSrb->create();
 
@@ -1192,6 +1405,14 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::sampledTexture(
                 6, QRhiShaderResourceBinding::FragmentStage,
                 m_defaultMetalRoughTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                7, QRhiShaderResourceBinding::FragmentStage,
+                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_envSampler),
+            QRhiShaderResourceBinding::uniformBuffer(
+                8, QRhiShaderResourceBinding::FragmentStage,
+                m_envUBO, 0,
+                sizeof(EnvironmentUBOData)),
         });
         m_shadowedPhongSrb->create();
 
@@ -1213,6 +1434,12 @@ void RhiRenderer::buildAllPipelines() {
     m_skyboxSrb->setBindings({
         QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage,
                                                  m_skyboxUBO),
+        QRhiShaderResourceBinding::sampledTexture(
+            1, QRhiShaderResourceBinding::FragmentStage,
+            m_envTexture ? m_envTexture : m_envFallbackTexture, m_envSampler),
+        QRhiShaderResourceBinding::uniformBuffer(
+            2, QRhiShaderResourceBinding::FragmentStage, m_envUBO, 0,
+            sizeof(EnvironmentUBOData)),
     });
     m_skyboxSrb->create();
 
@@ -1266,6 +1493,14 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::sampledTexture(
                 6, QRhiShaderResourceBinding::FragmentStage,
                 m_defaultMetalRoughTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                7, QRhiShaderResourceBinding::FragmentStage,
+                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_envSampler),
+            QRhiShaderResourceBinding::uniformBuffer(
+                8, QRhiShaderResourceBinding::FragmentStage,
+                m_envUBO, 0,
+                sizeof(EnvironmentUBOData)),
         QRhiShaderResourceBinding::uniformBuffer(2, QRhiShaderResourceBinding::FragmentStage,
                                                  m_clipUBO),
     });
@@ -2080,6 +2315,19 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         m_pipelineRebuildRequested = false;
     }
 
+    // 环境贴图变更（加载/清除）：重建纹理与全部绑定了环境资源的 SRB
+    if (m_envDirty && m_initialized) {
+        destroyPipelines();
+        if (m_envEnabled) {
+            createEnvironmentTexture();
+        } else {
+            destroyEnvironmentTexture();
+        }
+        buildAllPipelines();
+        buildTextureSrbVariants();
+        m_envDirty = false;
+    }
+
     uploadMeshes(cb, meshes);
 
     m_bufferPool.beginFrame();
@@ -2376,6 +2624,17 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         updates->uploadTexture(m_defaultMetalRoughTexture, metalRoughImage);
         m_defaultAuxUploadPending = false;
     }
+
+    uploadEnvironmentTexture(updates);
+
+    EnvironmentUBOData envData{};
+    envData.intensity = m_envEnabled ? m_envIntensity : 1.0f;
+    envData.rotation = m_envRotation;
+    envData.enabled = m_envEnabled ? 1.0f : 0.0f;
+    envData.maxMip = (m_envEnabled && m_envMipLevels > 1)
+                         ? float(m_envMipLevels - 1)
+                         : 0.0f;
+    updates->updateDynamicBuffer(m_envUBO, 0, sizeof(envData), &envData);
 
     updates->updateDynamicBuffer(m_bgUBO, 0, sizeof(bgData), &bgData);
     updates->updateDynamicBuffer(m_normalUBO, 0, sizeof(normalData), &normalData);

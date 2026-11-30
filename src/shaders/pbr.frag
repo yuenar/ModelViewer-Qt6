@@ -11,6 +11,14 @@ layout(location = 0) out vec4 outColor;
 layout(binding = 3) uniform sampler2D diffuseMap;
 layout(binding = 5) uniform sampler2D normalMap;
 layout(binding = 6) uniform sampler2D metalRoughMap;
+layout(binding = 7) uniform sampler2D environmentMap;
+
+layout(std140, binding = 8) uniform EnvironmentUBO {
+    float envIntensity;  // 环境光强度
+    float envRotation;   // 绕 Y 轴旋转（弧度）
+    float envEnabled;    // 1 = 使用 HDRI
+    float envMaxMip;     // 环境纹理最大 mip 级别
+};
 
 layout(std140, binding = 0) uniform FrameUBO {
     mat4 model; mat4 view; mat4 projection; mat4 normalMatrix;
@@ -69,6 +77,20 @@ vec3 environmentColor(vec3 dir) {
                             : mix(horizon, ground, pow(-t, 0.8));
     float sun = pow(max(dot(dir, normalize(vec3(0.5, 0.7, 0.4))), 0.0), 256.0);
     return color + vec3(1.0, 0.9, 0.7) * sun;
+}
+
+/// 方向 → 等距柱状投影 UV（带环境旋转）
+vec2 envEquirectUv(vec3 dir) {
+    vec3 d = normalize(dir);
+    float u = atan(d.z, d.x) / (2.0 * PI) + 0.5;
+    float v = acos(clamp(d.y, -1.0, 1.0)) / PI;
+    return vec2(fract(u + envRotation / (2.0 * PI)), v);
+}
+
+/// 从 HDRI 环境采样（lod 用于近似粗糙度预过滤）
+vec3 hdrEnvironment(vec3 dir, float lod) {
+    return textureLod(environmentMap, envEquirectUv(dir), lod).rgb *
+           envIntensity;
 }
 
 /// 取贴图颜色并按材质的 alpha 模式处理透明度
@@ -132,8 +154,16 @@ void main() {
     vec3 Lo = (kD * baseColor / PI + specularTerm) * radiance * NdotL;
 
     // 简易 IBL：环境漫反射 + 环境镜面反射
-    vec3 irradiance = environmentColor(N);
-    vec3 reflection = environmentColor(reflect(-V, N));
+    vec3 irradiance;
+    vec3 reflection;
+    if (envEnabled > 0.5) {
+        // 漫反射用最粗糙的 mip 近似辐照度，反射按粗糙度取样预过滤 mip
+        irradiance = hdrEnvironment(N, envMaxMip);
+        reflection = hdrEnvironment(reflect(-V, N), sqrt(rough) * envMaxMip);
+    } else {
+        irradiance = environmentColor(N);
+        reflection = environmentColor(reflect(-V, N));
+    }
     vec3 Fr = F0 + (max(vec3(1.0 - rough), F0) - F0) *
                      pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
     vec3 kDr = (vec3(1.0) - Fr) * (1.0 - metal);

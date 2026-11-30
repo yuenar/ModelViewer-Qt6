@@ -68,6 +68,14 @@ struct alignas(16) BackgroundUBOData {
   float botColor[4];
 };
 
+/// @brief 环境贴图参数（PBR IBL 与天空盒共用）
+struct alignas(16) EnvironmentUBOData {
+  float intensity;   ///< 环境光强度倍率
+  float rotation;    ///< 环境绕 Y 轴旋转（弧度）
+  float enabled;     ///< 1 = 使用 HDRI，0 = 程序化天空
+  float maxMip;      ///< 环境纹理最大 mip 级别
+};
+
 /// @brief 法线可视化参数
 struct alignas(16) NormalUBOData {
   float color[3];
@@ -210,6 +218,26 @@ class RhiRenderer {
   /// @brief 设置场景漫反射贴图（空图片则使用 1x1 白色回退）
   void setDiffuseTexture(const QImage& image);
 
+  /// @brief 设置环境贴图（等距柱状投影，线性 RGBA 浮点）
+  ///
+  /// 像素为线性空间；渲染器会建 RGBA16F（失败回退 RGBA8）纹理与 mip 链，
+  /// 粗糙度反射通过 mip 级别近似预过滤。传空数据等价于清除环境。
+  void setEnvironmentMap(const QVector<float>& rgba, int width, int height,
+                         const QString& source);
+  void clearEnvironmentMap();
+  bool hasEnvironmentMap() const { return m_envEnabled; }
+  QString environmentSource() const { return m_envSource; }
+
+  /// @brief 环境光强度（默认 1.0）
+  void setEnvironmentIntensity(float intensity) {
+    m_envIntensity = qBound(0.0f, intensity, 16.0f);
+  }
+  float environmentIntensity() const { return m_envIntensity; }
+
+  /// @brief 环境绕 Y 轴旋转（弧度）
+  void setEnvironmentRotation(float radians) { m_envRotation = radians; }
+  float environmentRotation() const { return m_envRotation; }
+
   /// @brief 视锥剔除开关（默认开启）
   void setCullingEnabled(bool enabled) { m_cullEnabled = enabled; }
   bool isCullingEnabled() const { return m_cullEnabled; }
@@ -307,6 +335,11 @@ class RhiRenderer {
   void destroySkyboxGeometry();
   void createDiffuseTexture();
   void destroyDiffuseTexture();
+
+  /// @brief 环境贴图：创建纹理（含 mip 链）与上传
+  void createEnvironmentTexture();
+  void destroyEnvironmentTexture();
+  void uploadEnvironmentTexture(QRhiResourceUpdateBatch* batch);
 
   /// @brief 创建/重建离屏场景渲染目标（尺寸变化时）
   void ensureSceneTarget(const QSize& size);
@@ -451,6 +484,23 @@ class RhiRenderer {
   QRhiTexture* m_defaultNormalTexture = nullptr;
   QRhiTexture* m_defaultMetalRoughTexture = nullptr;
   bool m_defaultAuxUploadPending = false;
+
+  // ── 环境贴图（等距柱状，线性浮点）────────────────────────
+  QRhiTexture* m_envTexture = nullptr;          ///< 当前 HDRI 纹理
+  QRhiTexture* m_envFallbackTexture = nullptr;  ///< 未加载时的 1x1 黑色占位
+  QRhiSampler* m_envSampler = nullptr;
+  QRhiBuffer* m_envUBO = nullptr;
+  QVector<float> m_envPixels;                   ///< 待上传的线性像素
+  int m_envWidth = 0;
+  int m_envHeight = 0;
+  int m_envMipLevels = 1;
+  bool m_envEnabled = false;
+  bool m_envDirty = false;
+  bool m_envUploadPending = false;
+  bool m_envHdr = true;                         ///< 纹理是否为 RGBA16F
+  float m_envIntensity = 1.0f;
+  float m_envRotation = 0.0f;
+  QString m_envSource;
 
   // ── 逐对象贴图 ────────────────────────────────────────────
   QVector<TextureSlot> m_textureSlots;      ///< 索引即槽号，0 为占位（回退）

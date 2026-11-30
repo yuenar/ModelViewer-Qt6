@@ -1,6 +1,7 @@
 #include "RhiWidget.h"
 #include "../renderer/RhiRenderer.h"
 #include "../loader/ModelLoader.h"
+#include "../loader/EnvironmentMap.h"
 #include "../math/BoundingBox.h"
 
 #include <QMouseEvent>
@@ -178,6 +179,12 @@ void RhiWidget::initialize(QRhiCommandBuffer* cb) {
         m_renderer->setGridVisible(m_gridVisible);
         m_renderer->setCullingEnabled(m_cullEnabled);
         m_renderer->setLodEnabled(m_lodEnabled);
+        m_renderer->setEnvironmentIntensity(m_envIntensity);
+        m_renderer->setEnvironmentRotation(qDegreesToRadians(m_envRotationDeg));
+        if (m_hasEnvironment) {
+            m_renderer->setEnvironmentMap(m_envPixels, m_envWidth, m_envHeight,
+                                          m_envSource);
+        }
     } else {
         m_renderer->setRenderTarget(renderTarget());
         m_renderer->rebuildPipelines();
@@ -556,6 +563,56 @@ void RhiWidget::setBackgroundColors(const QVector3D& topColor,
     m_bgBotColor = botColor;
     if (m_renderer) {
         m_renderer->setBackgroundColors(topColor, botColor);
+    }
+    update();
+}
+
+bool RhiWidget::loadEnvironment(const QString& path, QString* error) {
+    const EnvironmentMap map = EnvironmentMap::load(path, error);
+    if (!map.isValid()) {
+        return false;
+    }
+    m_envPixels = map.rgba;
+    m_envWidth = map.width;
+    m_envHeight = map.height;
+    m_envSource = path;
+    m_hasEnvironment = true;
+    if (m_renderer) {
+        m_renderer->setEnvironmentMap(m_envPixels, m_envWidth, m_envHeight,
+                                      m_envSource);
+        m_renderer->setEnvironmentIntensity(m_envIntensity);
+        m_renderer->setEnvironmentRotation(
+            qDegreesToRadians(m_envRotationDeg));
+    }
+    update();
+    return true;
+}
+
+void RhiWidget::clearEnvironment() {
+    m_envPixels.clear();
+    m_envPixels.squeeze();
+    m_envWidth = 0;
+    m_envHeight = 0;
+    m_envSource.clear();
+    m_hasEnvironment = false;
+    if (m_renderer) {
+        m_renderer->clearEnvironmentMap();
+    }
+    update();
+}
+
+void RhiWidget::setEnvironmentIntensity(float intensity) {
+    m_envIntensity = intensity;
+    if (m_renderer) {
+        m_renderer->setEnvironmentIntensity(intensity);
+    }
+    update();
+}
+
+void RhiWidget::setEnvironmentRotationDegrees(float degrees) {
+    m_envRotationDeg = degrees;
+    if (m_renderer) {
+        m_renderer->setEnvironmentRotation(qDegreesToRadians(degrees));
     }
     update();
 }

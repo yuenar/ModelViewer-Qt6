@@ -106,7 +106,7 @@ void materialAlpha(const aiScene* scene, unsigned int materialIndex,
   // aiColor4D.a（可能为 0）误当成全透明。
   aiColor4D baseColor;
   if (explicitMode && *alphaMode != 0 &&
-      material->Get(AI_MATKEY_COLOR_DIFFUSE, &baseColor) == AI_SUCCESS &&
+      material->Get(AI_MATKEY_COLOR_DIFFUSE, baseColor) == AI_SUCCESS &&
       baseColor.a < 0.999f) {
     *opacity = qMin(*opacity, qBound(0.0f, baseColor.a, 1.0f));
   }

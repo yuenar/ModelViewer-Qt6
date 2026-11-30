@@ -67,6 +67,17 @@ class RhiWidget : public QRhiWidget {
   void setBackgroundColors(const QVector3D& topColor, const QVector3D& botColor);
   QVector3D backgroundTopColor() const { return m_bgTopColor; }
   QVector3D backgroundBottomColor() const { return m_bgBotColor; }
+
+  // ── 环境贴图（HDRI）─────────────────────────────────────
+  /// @brief 加载等距柱状环境贴图（.hdr / .exr / LDR 图片）
+  bool loadEnvironment(const QString& path, QString* error = nullptr);
+  void clearEnvironment();
+  bool hasEnvironment() const { return m_hasEnvironment; }
+  QString environmentSource() const { return m_envSource; }
+  void setEnvironmentIntensity(float intensity);
+  float environmentIntensity() const { return m_envIntensity; }
+  void setEnvironmentRotationDegrees(float degrees);
+  float environmentRotationDegrees() const { return m_envRotationDeg; }
   void fitToView();
   void applyViewPreset(int preset);
 
@@ -243,6 +254,15 @@ class RhiWidget : public QRhiWidget {
   QVector3D m_bgBotColor{0.1f, 0.1f, 0.15f};
   QImage m_pendingDiffuseTexture;
   QHash<QString, QString> m_shaderOverrides;
+
+  // ── 环境贴图（HDRI）状态 ─────────────────────────────────
+  QVector<float> m_envPixels;
+  int m_envWidth = 0;
+  int m_envHeight = 0;
+  float m_envIntensity = 1.0f;
+  float m_envRotationDeg = 0.0f;
+  bool m_hasEnvironment = false;
+  QString m_envSource;
 
   QWidget* m_hud = nullptr;
   QElapsedTimer m_fpsTimer;

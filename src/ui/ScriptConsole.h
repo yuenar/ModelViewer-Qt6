@@ -54,6 +54,10 @@ class ViewerScriptApi : public QObject {
   Q_INVOKABLE void setLod(bool enabled);
   Q_INVOKABLE void setMsaa(int samples);
   Q_INVOKABLE void setPostProcessing(bool fxaa, bool ao);
+  Q_INVOKABLE bool loadEnvironment(const QString& path);
+  Q_INVOKABLE void clearEnvironment();
+  Q_INVOKABLE void setEnvironmentIntensity(double intensity);
+  Q_INVOKABLE void setEnvironmentRotation(double degrees);
   Q_INVOKABLE void viewPreset(int preset);
   Q_INVOKABLE void fitView();
   Q_INVOKABLE void viewBack();

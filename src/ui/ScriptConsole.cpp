@@ -76,6 +76,22 @@ void ViewerScriptApi::setPostProcessing(bool fxaa, bool ao) {
     if (m_view) m_view->setPostProcessing(fxaa, ao);
 }
 
+bool ViewerScriptApi::loadEnvironment(const QString& path) {
+    return m_view ? m_view->loadEnvironment(path) : false;
+}
+
+void ViewerScriptApi::clearEnvironment() {
+    if (m_view) m_view->clearEnvironment();
+}
+
+void ViewerScriptApi::setEnvironmentIntensity(double intensity) {
+    if (m_view) m_view->setEnvironmentIntensity(float(intensity));
+}
+
+void ViewerScriptApi::setEnvironmentRotation(double degrees) {
+    if (m_view) m_view->setEnvironmentRotationDegrees(float(degrees));
+}
+
 void ViewerScriptApi::viewPreset(int preset) {
     if (m_view) m_view->applyViewPreset(preset);
 }

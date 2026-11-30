@@ -676,6 +676,60 @@ void MainWindow::setupMenus() {
     QAction* bgAction = toolsMenu->addAction("&Background Settings...");
     connect(bgAction, &QAction::triggered, this, &MainWindow::onBackgroundSettings);
 
+    // ── 环境贴图（HDRI）────────────────────────────────────
+    QMenu* envMenu = toolsMenu->addMenu("&Environment");
+    QAction* loadEnvAction = envMenu->addAction("Load &HDRI...");
+    connect(loadEnvAction, &QAction::triggered, this, [this]() {
+        const QString path = QFileDialog::getOpenFileName(
+            this, "Load Environment Map", QString(),
+            "Environment maps (*.hdr *.exr *.png *.jpg *.jpeg *.bmp)");
+        if (path.isEmpty()) {
+            return;
+        }
+        QString error;
+        if (!m_rhiWidget->loadEnvironment(path, &error)) {
+            QMessageBox::warning(this, "Load Environment",
+                                 error.isEmpty() ? "Failed to load environment map"
+                                                 : error);
+            return;
+        }
+        statusBar()->showMessage(
+            QString("Environment loaded: %1")
+                .arg(QFileInfo(path).fileName()),
+            2000);
+    });
+    QAction* clearEnvAction = envMenu->addAction("&Clear Environment");
+    connect(clearEnvAction, &QAction::triggered, this, [this]() {
+        m_rhiWidget->clearEnvironment();
+        statusBar()->showMessage("Environment cleared", 2000);
+    });
+    envMenu->addSeparator();
+    QAction* envIntensityAction = envMenu->addAction("&Intensity...");
+    connect(envIntensityAction, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const double value = QInputDialog::getDouble(
+            this, "Environment Intensity", "Intensity:",
+            m_rhiWidget->environmentIntensity(), 0.0, 16.0, 2, &ok);
+        if (ok) {
+            m_rhiWidget->setEnvironmentIntensity(float(value));
+            statusBar()->showMessage(
+                QString("Environment intensity: %1").arg(value, 0, 'f', 2), 2000);
+        }
+    });
+    QAction* envRotationAction = envMenu->addAction("&Rotation (degrees)...");
+    connect(envRotationAction, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const double value = QInputDialog::getDouble(
+            this, "Environment Rotation", "Rotation (degrees):",
+            m_rhiWidget->environmentRotationDegrees(), -360.0, 360.0, 1, &ok);
+        if (ok) {
+            m_rhiWidget->setEnvironmentRotationDegrees(float(value));
+            statusBar()->showMessage(
+                QString("Environment rotation: %1 deg").arg(value, 0, 'f', 1),
+                2000);
+        }
+    });
+
     toolsMenu->addSeparator();
 
     QAction* clipAction = toolsMenu->addAction("&Clipping Plane Settings...");
@@ -1403,6 +1457,13 @@ QJsonObject MainWindow::captureSceneState() const {
     clipArray.append(clip.w());
     root.insert("clipPlane", clipArray);
 
+    QJsonObject environment;
+    environment.insert("source", m_rhiWidget->environmentSource());
+    environment.insert("intensity", double(m_rhiWidget->environmentIntensity()));
+    environment.insert("rotation",
+                       double(m_rhiWidget->environmentRotationDegrees()));
+    root.insert("environment", environment);
+
     const Camera& camera = m_rhiWidget->getCamera();
     QJsonObject cameraObject;
     auto vecToArray = [](const QVector3D& v) {
@@ -1517,6 +1578,21 @@ bool MainWindow::applySceneState(const QJsonObject& root, QString* errorMessage)
         m_rhiWidget->setClippingPlane(
             QVector4D(float(clip[0].toDouble()), float(clip[1].toDouble()),
                       float(clip[2].toDouble()), float(clip[3].toDouble())));
+    }
+
+    const QJsonObject environment = root.value("environment").toObject();
+    if (!environment.isEmpty()) {
+        const QString source = environment.value("source").toString();
+        QString error;
+        if (!source.isEmpty() && QFileInfo::exists(source)) {
+            m_rhiWidget->loadEnvironment(source, &error);
+        }
+        m_rhiWidget->setEnvironmentIntensity(float(
+            environment.value("intensity")
+                .toDouble(m_rhiWidget->environmentIntensity())));
+        m_rhiWidget->setEnvironmentRotationDegrees(float(
+            environment.value("rotation")
+                .toDouble(m_rhiWidget->environmentRotationDegrees())));
     }
 
     const QJsonObject cameraObject = root.value("camera").toObject();
