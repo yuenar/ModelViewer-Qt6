@@ -71,6 +71,11 @@
 #include <algorithm>
 #include <functional>
 
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 /// @brief 近 120 帧耗时曲线（33ms 以上标记为尖峰）
 class FrameGraph : public QWidget {
  public:
@@ -1428,6 +1433,10 @@ void MainWindow::setupMenus() {
 
     toolsMenu->addSeparator();
 
+    QAction* associationsAction = toolsMenu->addAction("File &Associations...");
+    connect(associationsAction, &QAction::triggered, this,
+            &MainWindow::onFileAssociations);
+
     QMenu* collabMenu = toolsMenu->addMenu("&Collaboration");
     QAction* exportSceneAction = collabMenu->addAction("&Export Scene State...");
     connect(exportSceneAction, &QAction::triggered, this, [this]() {
@@ -2564,6 +2573,138 @@ void MainWindow::onDeleteObject() {
     m_undoStack->push(new DeleteMeshesCommand(this, snapshots, selection));
     statusBar()->showMessage(
         QString("Deleted %1 object(s)").arg(snapshots.size()), 2000);
+}
+
+#ifdef Q_OS_WIN
+namespace {
+
+bool writeHkcuString(const QString& subKey, const QString& valueName,
+                     const QString& data) {
+    HKEY key = nullptr;
+    const std::wstring sub = subKey.toStdWString();
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, sub.c_str(), 0, nullptr, 0,
+                        KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+        return false;
+    }
+    const std::wstring value = data.toStdWString();
+    const LONG result = RegSetValueExW(
+        key,
+        valueName.isEmpty()
+            ? nullptr
+            : reinterpret_cast<const wchar_t*>(valueName.utf16()),
+        0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+        DWORD((value.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+    return result == ERROR_SUCCESS;
+}
+
+}  // namespace
+#endif
+
+void MainWindow::onFileAssociations() {
+#ifndef Q_OS_WIN
+    QMessageBox::information(
+        this, "File Associations",
+        "File associations are provided by the platform installer on this OS.");
+    return;
+#else
+    QMessageBox box(this);
+    box.setWindowTitle("File Associations");
+    box.setIcon(QMessageBox::Question);
+    box.setText(
+        "Add ModelViewer to the Windows \"Open with\" list for common 3D "
+        "model formats?\n\n"
+        "This writes only to HKEY_CURRENT_USER and does not change your "
+        "default applications.");
+    QPushButton* registerButton =
+        box.addButton("Register", QMessageBox::AcceptRole);
+    QPushButton* unregisterButton =
+        box.addButton("Unregister", QMessageBox::DestructiveRole);
+    box.addButton(QMessageBox::Cancel);
+    box.exec();
+
+    QAbstractButton* clicked = box.clickedButton();
+    if (clicked != registerButton && clicked != unregisterButton) {
+        return;
+    }
+    const bool enable = (clicked == registerButton);
+    QString error;
+    if (!applyFileAssociations(enable, &error)) {
+        QMessageBox::warning(this, "File Associations", error);
+        return;
+    }
+    statusBar()->showMessage(
+        enable ? "Added to the Windows Open with list"
+               : "File associations removed",
+        3000);
+#endif
+}
+
+bool MainWindow::applyFileAssociations(bool enable, QString* error) {
+#ifdef Q_OS_WIN
+    const QStringList extensions = {
+        ".obj", ".stl", ".gltf", ".glb", ".fbx", ".ply", ".dae",
+        ".3ds", ".md5mesh", ".pmx", ".x", ".off"};
+    const QString appKey = "Software\\Classes\\Applications\\ModelViewer.exe";
+    const QString progId = "ModelViewer.Model";
+    const QString progKey = "Software\\Classes\\" + progId;
+
+    if (!enable) {
+        QSettings settings("HKEY_CURRENT_USER\\Software\\Classes",
+                           QSettings::NativeFormat);
+        settings.remove("Applications/ModelViewer.exe");
+        settings.remove("ModelViewer.Model");
+        for (const QString& ext : extensions) {
+            settings.remove(ext + "/OpenWithProgids/" + progId);
+        }
+        settings.sync();
+        if (settings.status() != QSettings::NoError) {
+            if (error) {
+                *error =
+                    "Failed to remove HKEY_CURRENT_USER file associations.";
+            }
+            return false;
+        }
+        return true;
+    }
+
+    const QString exe =
+        QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    const QString command = "\"" + exe + "\" \"%1\"";
+    bool ok = true;
+
+    ok = writeHkcuString(appKey, QString(), "ModelViewer") && ok;
+    ok = writeHkcuString(appKey, "FriendlyAppName", "ModelViewer") && ok;
+    ok = writeHkcuString(appKey + "\\DefaultIcon", QString(), exe + ",0") && ok;
+    ok = writeHkcuString(appKey + "\\shell\\open\\command", QString(),
+                         command) && ok;
+    for (const QString& ext : extensions) {
+        ok = writeHkcuString(appKey + "\\SupportedTypes", ext, QString()) && ok;
+    }
+
+    ok = writeHkcuString(progKey, QString(), "ModelViewer 3D Model") && ok;
+    ok = writeHkcuString(progKey + "\\DefaultIcon", QString(), exe + ",0") && ok;
+    ok = writeHkcuString(progKey + "\\shell\\open\\command", QString(),
+                         command) && ok;
+
+    for (const QString& ext : extensions) {
+        ok = writeHkcuString(
+                 "Software\\Classes\\" + ext + "\\OpenWithProgids", progId,
+                 QString()) &&
+             ok;
+    }
+
+    if (!ok && error) {
+        *error = "Failed to write HKEY_CURRENT_USER file associations.";
+    }
+    return ok;
+#else
+    Q_UNUSED(enable);
+    if (error) {
+        *error = "File associations are provided by the platform installer.";
+    }
+    return false;
+#endif
 }
 
 QAction* MainWindow::modeAction(int mode) const {

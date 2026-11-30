@@ -207,6 +207,7 @@ class MainWindow : public QMainWindow {
   void onDuplicateObject();
   void onRenameObject();
   void onDeleteObject();
+  void onFileAssociations();
 
  private:
   struct Document {
@@ -239,6 +240,8 @@ class MainWindow : public QMainWindow {
   void applyObjectFilter(const QString& text);
   QVector<int> treeSelectionMeshIndices() const;
   bool saveProjectInternal(bool saveAs, bool packAssets);
+  /// @brief 注册/移除当前用户级的文件关联（Windows Open with 列表）
+  bool applyFileAssociations(bool enable, QString* error);
   QVector<MeshEditState> captureMeshStates(const QVector<int>& indices) const;
   void pushMeshStateCommand(const QVector<MeshEditState>& before,
                             const QString& text);
