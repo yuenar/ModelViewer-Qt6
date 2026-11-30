@@ -19,11 +19,13 @@
 #include <QByteArray>
 #include <QFutureWatcher>
 #include <QHash>
+#include <QJsonObject>
 #include <QStringList>
 #include <QVector>
 #include <QVector3D>
 #include "../core/CpuMesh.h"
 #include "../core/Animation.h"
+#include "../core/Material.h"
 
 class QAction;
 class QActionGroup;
@@ -60,6 +62,26 @@ class MainWindow : public QMainWindow {
              scale == other.scale;
     }
     bool operator!=(const MeshParams& other) const { return !(*this == other); }
+  };
+
+  /// @brief 轻量对象状态，用于统一撤销命令
+  struct MeshEditState {
+    int index = -1;
+    QString name;
+    bool visible = true;
+    QMatrix4x4 transform;
+    Material material;
+  };
+
+  /// @brief 删除撤销所需的网格快照
+  struct MeshSnapshot {
+    int index = -1;
+    CpuMesh base;
+    QString name;
+    int node = -1;
+    QMatrix4x4 local;
+    bool visible = true;
+    Material material;
   };
   explicit MainWindow(QWidget* parent = nullptr);
   ~MainWindow() override;
@@ -104,6 +126,12 @@ class MainWindow : public QMainWindow {
   bool exportSceneState(const QString& path);
   bool importSceneState(const QString& path);
 
+  /// @brief 工程文件（含模型引用与完整编辑状态）
+  bool openProject(const QString& path);
+  bool saveProjectTo(const QString& path, bool packAssets);
+  /// @brief 批量打开模型（命令行/拖放队列）
+  void openModels(const QStringList& paths);
+
   /// @brief 脚本/插件
   bool runScriptFile(const QString& path);
   void loadPlugins();
@@ -122,6 +150,13 @@ class MainWindow : public QMainWindow {
   void applyMeshParams(int index, const MeshParams& params);
   /// @brief 应用节点局部变换参数（供撤销/重做命令调用）
   void applyNodeParams(int node, const MeshParams& params);
+
+  // ── 统一撤销命令（状态回写）──────────────────────────────
+  void applyMeshEditStates(const QVector<MeshEditState>& states);
+  QVector<int> duplicateMeshes(const QVector<int>& indices);
+  void deleteMeshes(const QVector<int>& indices);
+  void restoreMeshSnapshots(const QVector<MeshSnapshot>& snapshots,
+                            const QVector<int>& selection);
 
  signals:
   void modelLoaded();
@@ -173,6 +208,7 @@ class MainWindow : public QMainWindow {
   struct Document {
     RhiWidget* view = nullptr;
     QString filePath;
+    QString projectPath;
     QString paramsSource;
     QVector<MeshParams> params;
     QVector<MeshParams> committed;
@@ -197,6 +233,11 @@ class MainWindow : public QMainWindow {
   void syncObjectSelectionFromView();
   void applyObjectFilter(const QString& text);
   QVector<int> treeSelectionMeshIndices() const;
+  bool saveProjectInternal(bool saveAs, bool packAssets);
+  QVector<MeshEditState> captureMeshStates(const QVector<int>& indices) const;
+  void pushMeshStateCommand(const QVector<MeshEditState>& before,
+                            const QString& text);
+  void rebuildMeshParamsFromWidget();
   void updateTransformUi();
   void syncMeshParams();
   void addRecentFile(const QString& path);
@@ -259,9 +300,14 @@ class MainWindow : public QMainWindow {
   QUndoStack* m_undoStack = nullptr;
 
   QString m_currentFilePath;
+  QString m_currentProjectPath;
   QString m_pendingPath;
   QStringList m_pendingOpenQueue;  ///< 拖放/批量打开的文件队列
   QStringList m_recentFiles;
+  QStringList m_pinnedFiles;       ///< 固定到最近列表顶部的文件/工程
+  QJsonObject m_pendingProjectState;
+  QString m_pendingProjectPath;
+  bool m_hasPendingProject = false;
   QFutureWatcher<ModelAsset> m_loadWatcher;
 
   QTimer* m_syncTimer = nullptr;

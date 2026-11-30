@@ -81,10 +81,12 @@ class RhiWidget : public QRhiWidget {
   void setBloomEnabled(bool enabled);
   bool isBloomEnabled() const { return m_bloomEnabled; }
   void setBloomIntensity(float intensity);
+  float bloomIntensity() const { return m_bloomIntensity; }
   void setVignetteEnabled(bool enabled);
   bool isVignetteEnabled() const { return m_vignetteEnabled; }
   void setOutlineEnabled(bool enabled);
   bool isOutlineEnabled() const { return m_outlineEnabled; }
+  float vignetteStrength() const { return m_vignetteStrength; }
 
   void setBackgroundColors(const QVector3D& topColor, const QVector3D& botColor);
   QVector3D backgroundTopColor() const { return m_bgTopColor; }
@@ -155,6 +157,42 @@ class RhiWidget : public QRhiWidget {
   /// @brief 供叠加层绘制 gizmo（内部使用）
   void paintGizmo(QPainter& painter) const;
 
+  // ── 测量与标注 ───────────────────────────────────────────
+  struct Measurement {
+    int type = 0;  ///< 0 距离 / 1 角度 / 2 包围盒
+    QVector<QVector3D> points;
+    QString text;
+  };
+  struct Annotation {
+    QVector3D anchor;
+    QString text;
+    bool visible = true;
+  };
+  /// @brief 测量模式：0 关闭 / 1 测距 / 2 测角 / 3 标注
+  void setMeasureMode(int mode);
+  int measureMode() const { return m_measureMode; }
+  void clearMeasurements();
+  void clearAnnotations();
+  void addBoundingBoxMeasurement();
+  int measurementCount() const { return m_measurements.size(); }
+  QString measurementText(int index) const;
+  int annotationCount() const { return m_annotations.size(); }
+  QString annotationText(int index) const;
+  QVector3D annotationAnchor(int index) const;
+  void addAnnotation(const QVector3D& anchor, const QString& text);
+  void removeAnnotation(int index);
+  /// @brief 显示单位：0 mm / 1 cm / 2 m / 3 inch
+  void setMeasureUnit(int unit);
+  int measureUnit() const { return m_measureUnit; }
+  void setAnnotationsVisible(bool visible);
+  bool annotationsVisible() const { return m_annotationsVisible; }
+  const QVector<Measurement>& measurements() const { return m_measurements; }
+  void setMeasurements(const QVector<Measurement>& values);
+  const QVector<Annotation>& annotations() const { return m_annotations; }
+  void setAnnotations(const QVector<Annotation>& values);
+  /// @brief 绘制测量/标注叠加内容（供内部 Overlay 与截图使用）
+  void paintSceneOverlay(QPainter& painter) const;
+
   // ── 对象列表接口 ─────────────────────────────────────────
   int meshCount() const { return m_meshes.size(); }
   QString meshName(int index) const;
@@ -170,6 +208,11 @@ class RhiWidget : public QRhiWidget {
   bool removeMeshAt(int index);
   int duplicateMeshAt(int index);
   bool renameMeshAt(int index, const QString& name);
+  /// @brief 未变换的原始网格数据（供删除撤销）
+  CpuMesh baseMeshAt(int index) const;
+  /// @brief 在指定位置插回网格并保持层级归属与局部变换（供撤销）
+  bool insertMeshAt(int index, const CpuMesh& baseMesh, const QString& name,
+                    int node, const QMatrix4x4& localTransform, bool visible);
 
   BoundingBox sceneBoundingBox() const { return m_sceneBbox; }
   QString sourceLabel() const { return m_sourceLabel; }
@@ -272,6 +315,8 @@ class RhiWidget : public QRhiWidget {
   void selectionChanged();
   void gizmoDragStarted();
   void gizmoDragFinished();
+  void annotationPicked(const QVector3D& anchor);
+  void measurementsChanged();
   void viewHistoryChanged();
 
  protected:
@@ -318,6 +363,16 @@ class RhiWidget : public QRhiWidget {
   void beginGizmoDrag(int axis, const QPoint& pos, bool localSpace);
   void updateGizmoDrag(const QPoint& pos, Qt::KeyboardModifiers modifiers);
   void endGizmoDrag();
+
+  // ── 测量/标注内部 ────────────────────────────────────────
+  bool pickWorldPoint(const QPoint& pos, QVector3D* point) const;
+  void addMeasurePoint(const QVector3D& point);
+  float measureUnitScale() const;
+  QString measureUnitName() const;
+  QString formatLength(float worldLength) const;
+  void refreshMeasurementTexts();
+  bool hasSceneOverlay() const;
+  QImage composeOverlay(const QImage& image) const;
   QVector3D unproject(const QPoint& pos, float ndcZ) const;
   void updateCursorForTool();
   void updateFps();
@@ -379,6 +434,14 @@ class RhiWidget : public QRhiWidget {
   float m_gizmoStartAngle = 0.0f;
   float m_gizmoValue = 0.0f;
   QString m_gizmoHint;
+
+  // ── 测量/标注状态 ────────────────────────────────────────
+  int m_measureMode = 0;
+  QVector<QVector3D> m_pendingMeasurePoints;
+  QVector<Measurement> m_measurements;
+  QVector<Annotation> m_annotations;
+  int m_measureUnit = 2;  ///< 默认米
+  bool m_annotationsVisible = true;
   int m_renderMode = 0;
   int m_displayStyle = 0;
   bool m_multiView = false;

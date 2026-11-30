@@ -81,6 +81,10 @@ int main(int argc, char* argv[]) {
                                        "Export scene state JSON and continue.", "file");
   QCommandLineOption sceneImportOption("scene-import",
                                        "Import scene state JSON after load.", "file");
+  QCommandLineOption projectExportOption(
+      "project-export", "Save project (.mvproj) after load.", "file");
+  QCommandLineOption projectImportOption(
+      "project-import", "Open a project (.mvproj) at startup.", "file");
   QCommandLineOption collabHostOption("collab-host",
                                       "Host a collaboration session on a port.", "port");
   QCommandLineOption collabJoinOption("collab-join",
@@ -116,6 +120,8 @@ int main(int argc, char* argv[]) {
   parser.addOption(scriptOption);
   parser.addOption(sceneExportOption);
   parser.addOption(sceneImportOption);
+  parser.addOption(projectExportOption);
+  parser.addOption(projectImportOption);
   parser.addOption(collabHostOption);
   parser.addOption(collabJoinOption);
   parser.addOption(collabTokenOption);
@@ -125,7 +131,14 @@ int main(int argc, char* argv[]) {
   MainWindow window;
   window.show();
 
-  const bool hasModel = parser.isSet(modelOption) || parser.value(surfaceOption).toInt() >= 0;
+  const QStringList modelPaths = parser.values(modelOption);
+  const bool hasModel = !modelPaths.isEmpty() ||
+                        parser.value(surfaceOption).toInt() >= 0 ||
+                        parser.isSet(projectImportOption);
+
+  if (modelPaths.size() > 1) {
+    window.setMultiView(true);
+  }
 
   // 与模型无关的选项可立即应用
   if (parser.isSet(modeOption)) {
@@ -203,7 +216,11 @@ int main(int argc, char* argv[]) {
                             &transformOption, &colorOption, &animateOption,
                             &animTimeOption, &scriptOption,
                             &sceneExportOption, &sceneImportOption,
-                            &shaderOption]() {
+                            &projectExportOption, &shaderOption,
+                            &modelPaths]() {
+    if (modelPaths.size() > 1) {
+      window.setMultiView(true);
+    }
     if (parser.isSet(viewOption)) {
       bool ok = false;
       const int preset = parser.value(viewOption).toInt(&ok);
@@ -267,6 +284,9 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(sceneExportOption)) {
       window.exportSceneState(parser.value(sceneExportOption));
     }
+    if (parser.isSet(projectExportOption)) {
+      window.saveProjectTo(parser.value(projectExportOption), false);
+    }
   };
 
   auto captureAndQuit = [&window, &parser, &screenshotOption, &statsOption]() {
@@ -321,8 +341,10 @@ int main(int argc, char* argv[]) {
   const int surface = parser.value(surfaceOption).toInt();
   if (surface >= 0 && surface <= 4) {
     window.createSurface(surface);
-  } else if (parser.isSet(modelOption)) {
-    window.openModel(parser.value(modelOption));
+  } else if (!modelPaths.isEmpty()) {
+    window.openModels(modelPaths);
+  } else if (parser.isSet(projectImportOption)) {
+    window.openProject(parser.value(projectImportOption));
   }
 
   return app.exec();

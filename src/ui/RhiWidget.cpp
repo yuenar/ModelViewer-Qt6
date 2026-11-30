@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QPolygonF>
+#include <QFontMetrics>
 #include <QPixmap>
 #include <QResizeEvent>
 #include <QTimer>
@@ -142,6 +143,7 @@ class GizmoOverlay : public QWidget {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
     m_owner->paintGizmo(painter);
+    m_owner->paintSceneOverlay(painter);
   }
 
  private:
@@ -274,7 +276,7 @@ void RhiWidget::render(QRhiCommandBuffer* cb) {
     m_renderer->render(cb, m_meshes, m_camera, m_lights, m_material);
 
     if (m_gizmoOverlay) {
-        const bool show = gizmoActive();
+        const bool show = gizmoActive() || hasSceneOverlay();
         if (m_gizmoOverlay->isVisible() != show) {
             m_gizmoOverlay->setVisible(show);
         }
@@ -345,6 +347,9 @@ void RhiWidget::setCPUMeshes(const QVector<CpuMesh>& meshes, const QString& labe
     m_gizmoNode = -1;
     m_gizmoHoverAxis = -1;
     m_gizmoDragging = false;
+    m_measurements.clear();
+    m_annotations.clear();
+    m_pendingMeasurePoints.clear();
     m_sourceLabel = label;
 
     int index = 0;
@@ -581,6 +586,62 @@ bool RhiWidget::renameMeshAt(int index, const QString& name) {
     }
     m_meshes[index]->setName(name.trimmed());
     emit meshesChanged();
+    update();
+    return true;
+}
+
+CpuMesh RhiWidget::baseMeshAt(int index) const {
+    if (index < 0 || index >= m_meshes.size() || !m_meshes[index]) {
+        return CpuMesh();
+    }
+    return m_meshes[index]->baseMesh();
+}
+
+bool RhiWidget::insertMeshAt(int index, const CpuMesh& baseMesh,
+                             const QString& name, int node,
+                             const QMatrix4x4& localTransform, bool visible) {
+    index = qBound(0, index, m_meshes.size());
+
+    auto* mesh = new RhiMesh(nullptr, baseMesh);
+    const QString trimmed = name.trimmed();
+    if (!trimmed.isEmpty()) {
+        mesh->setName(trimmed);
+    } else if (!baseMesh.name.isEmpty()) {
+        mesh->setName(baseMesh.name);
+    } else {
+        mesh->setName(QString("Mesh %1").arg(index));
+    }
+    mesh->setVisible(visible);
+    m_meshes.insert(index, mesh);
+
+    const int oldCount = m_meshes.size() - 1;
+    if (m_meshLocalTransforms.size() != oldCount) {
+        m_meshLocalTransforms.resize(oldCount, QMatrix4x4());
+    }
+    m_meshLocalTransforms.insert(index, localTransform);
+    if (m_meshNode.size() != oldCount) {
+        m_meshNode.resize(oldCount);
+    }
+    m_meshNode.insert(index,
+                      (node >= 0 && node < m_sceneNodes.size()) ? node : -1);
+    applyMeshEffectiveTransform(index);
+
+    for (int& selected : m_selectedMeshes) {
+        if (selected >= index) {
+            ++selected;
+        }
+    }
+    if (m_selectionAnchor >= index) {
+        ++m_selectionAnchor;
+    }
+
+    rebuildSceneBounds();
+    if (m_renderer) {
+        m_renderer->setSelectedMeshes(m_selectedMeshes);
+        m_renderer->resetMeshUploadFlag();
+    }
+    emit meshesChanged();
+    emit selectionChanged();
     update();
     return true;
 }
@@ -865,7 +926,8 @@ int RhiWidget::gizmoTargetMesh() const {
 }
 
 bool RhiWidget::gizmoActive() const {
-    if (m_toolMode != ToolMode::Select || !m_renderer) {
+    if (m_toolMode != ToolMode::Select || !m_renderer ||
+        m_measureMode != 0) {
         return false;
     }
     const int node = gizmoTargetNode();
@@ -1331,6 +1393,426 @@ void RhiWidget::paintGizmo(QPainter& painter) const {
         painter.setPen(QColor(30, 30, 30));
         painter.drawText(box, Qt::AlignCenter, m_gizmoHint);
     }
+}
+
+void RhiWidget::setMeasureMode(int mode) {
+    m_measureMode = qBound(0, mode, 3);
+    m_pendingMeasurePoints.clear();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::clearMeasurements() {
+    m_measurements.clear();
+    m_pendingMeasurePoints.clear();
+    emit measurementsChanged();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::clearAnnotations() {
+    m_annotations.clear();
+    emit measurementsChanged();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::setMeasureUnit(int unit) {
+    m_measureUnit = qBound(0, unit, 3);
+    refreshMeasurementTexts();
+    emit measurementsChanged();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::setAnnotationsVisible(bool visible) {
+    m_annotationsVisible = visible;
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+float RhiWidget::measureUnitScale() const {
+    static const float scales[] = {1000.0f, 100.0f, 1.0f, 25.4f};
+    return scales[qBound(0, m_measureUnit, 3)];
+}
+
+QString RhiWidget::measureUnitName() const {
+    static const char* names[] = {"mm", "cm", "m", "in"};
+    return QString::fromLatin1(names[qBound(0, m_measureUnit, 3)]);
+}
+
+QString RhiWidget::formatLength(float worldLength) const {
+    return QString("%1 %2")
+        .arg(double(worldLength) * double(measureUnitScale()), 0, 'f', 3)
+        .arg(measureUnitName());
+}
+
+void RhiWidget::refreshMeasurementTexts() {
+    for (Measurement& measurement : m_measurements) {
+        if (measurement.points.size() < 2) {
+            continue;
+        }
+        if (measurement.type == 0) {
+            measurement.text =
+                formatLength((measurement.points[1] - measurement.points[0])
+                                 .length());
+        } else if (measurement.type == 2) {
+            const QVector3D size = measurement.points[1] - measurement.points[0];
+            const QVector3D scaled = size * measureUnitScale();
+            measurement.text =
+                QString("%1 × %2 × %3 %4")
+                    .arg(qAbs(double(scaled.x())), 0, 'f', 3)
+                    .arg(qAbs(double(scaled.y())), 0, 'f', 3)
+                    .arg(qAbs(double(scaled.z())), 0, 'f', 3)
+                    .arg(measureUnitName());
+        }
+    }
+}
+
+void RhiWidget::addMeasurePoint(const QVector3D& point) {
+    if (m_measureMode != 1 && m_measureMode != 2) {
+        return;
+    }
+    m_pendingMeasurePoints.append(point);
+    const int needed = (m_measureMode == 2) ? 3 : 2;
+    if (m_pendingMeasurePoints.size() >= needed) {
+        Measurement measurement;
+        if (m_measureMode == 1) {
+            measurement.type = 0;
+            measurement.points = {m_pendingMeasurePoints[0],
+                                  m_pendingMeasurePoints[1]};
+            measurement.text = formatLength(
+                (measurement.points[1] - measurement.points[0]).length());
+        } else {
+            measurement.type = 1;
+            measurement.points = {m_pendingMeasurePoints[0],
+                                  m_pendingMeasurePoints[1],
+                                  m_pendingMeasurePoints[2]};
+            const QVector3D v1 = measurement.points[0] - measurement.points[1];
+            const QVector3D v2 = measurement.points[2] - measurement.points[1];
+            const float denominator = v1.length() * v2.length();
+            float cosine = 0.0f;
+            if (denominator > 1e-8f) {
+                cosine = QVector3D::dotProduct(v1, v2) / denominator;
+            }
+            cosine = qBound(-1.0f, cosine, 1.0f);
+            const float degrees = qRadiansToDegrees(std::acos(cosine));
+            measurement.text =
+                QString("%1°").arg(double(degrees), 0, 'f', 1);
+        }
+        m_measurements.append(measurement);
+        m_pendingMeasurePoints.clear();
+        emit measurementsChanged();
+    }
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::addBoundingBoxMeasurement() {
+    BoundingBox box;
+    if (m_selectedMeshes.isEmpty()) {
+        box = m_sceneBbox;
+    } else {
+        for (int index : m_selectedMeshes) {
+            if (index >= 0 && index < m_meshes.size() && m_meshes[index]) {
+                box.expand(m_meshes[index]->cpuMesh().bbox);
+            }
+        }
+    }
+    if (box.isEmpty()) {
+        return;
+    }
+    Measurement measurement;
+    measurement.type = 2;
+    measurement.points = {box.min(), box.max()};
+    const QVector3D size = box.max() - box.min();
+    const QVector3D scaled = size * measureUnitScale();
+    measurement.text = QString("%1 × %2 × %3 %4")
+                           .arg(qAbs(double(scaled.x())), 0, 'f', 3)
+                           .arg(qAbs(double(scaled.y())), 0, 'f', 3)
+                           .arg(qAbs(double(scaled.z())), 0, 'f', 3)
+                           .arg(measureUnitName());
+    m_measurements.append(measurement);
+    emit measurementsChanged();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+QString RhiWidget::measurementText(int index) const {
+    if (index < 0 || index >= m_measurements.size()) {
+        return QString();
+    }
+    return m_measurements[index].text;
+}
+
+QString RhiWidget::annotationText(int index) const {
+    if (index < 0 || index >= m_annotations.size()) {
+        return QString();
+    }
+    return m_annotations[index].text;
+}
+
+QVector3D RhiWidget::annotationAnchor(int index) const {
+    if (index < 0 || index >= m_annotations.size()) {
+        return QVector3D();
+    }
+    return m_annotations[index].anchor;
+}
+
+void RhiWidget::addAnnotation(const QVector3D& anchor, const QString& text) {
+    if (text.trimmed().isEmpty()) {
+        return;
+    }
+    Annotation annotation;
+    annotation.anchor = anchor;
+    annotation.text = text.trimmed();
+    annotation.visible = true;
+    m_annotations.append(annotation);
+    emit measurementsChanged();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::removeAnnotation(int index) {
+    if (index < 0 || index >= m_annotations.size()) {
+        return;
+    }
+    m_annotations.removeAt(index);
+    emit measurementsChanged();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::setMeasurements(const QVector<Measurement>& values) {
+    m_measurements = values;
+    refreshMeasurementTexts();
+    emit measurementsChanged();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+void RhiWidget::setAnnotations(const QVector<Annotation>& values) {
+    m_annotations = values;
+    emit measurementsChanged();
+    if (m_gizmoOverlay) {
+        m_gizmoOverlay->update();
+    }
+    update();
+}
+
+bool RhiWidget::hasSceneOverlay() const {
+    if (!m_pendingMeasurePoints.isEmpty() || !m_measurements.isEmpty()) {
+        return true;
+    }
+    return m_annotationsVisible && !m_annotations.isEmpty();
+}
+
+bool RhiWidget::pickWorldPoint(const QPoint& pos, QVector3D* point) const {
+    if (!point || m_meshes.isEmpty()) {
+        return false;
+    }
+    const QVector3D nearPoint = unproject(pos, -1.0f);
+    const QVector3D farPoint = unproject(pos, 1.0f);
+    const QVector3D direction = (farPoint - nearPoint).normalized();
+    if (direction.lengthSquared() < 1e-8f) {
+        return false;
+    }
+
+    float bestT = std::numeric_limits<float>::max();
+    bool hit = false;
+    for (RhiMesh* mesh : m_meshes) {
+        if (!mesh || !mesh->isVisible()) {
+            continue;
+        }
+        if (mesh->isSkinned()) {
+            mesh->syncCpuSkinFromBones();
+        }
+        if (mesh->cpuMesh().bbox.isEmpty()) {
+            continue;
+        }
+        const float t = mesh->intersectRay(nearPoint, direction, bestT);
+        if (t < bestT) {
+            bestT = t;
+            hit = true;
+        }
+    }
+    if (!hit) {
+        return false;
+    }
+    *point = nearPoint + direction * bestT;
+    return true;
+}
+
+void RhiWidget::paintSceneOverlay(QPainter& painter) const {
+    if (!hasSceneOverlay() && m_pendingMeasurePoints.isEmpty()) {
+        return;
+    }
+
+    auto project = [this](const QVector3D& world, QPoint* screen) {
+        bool ok = false;
+        const QPoint point = projectToScreen(world, &ok);
+        if (ok && screen) {
+            *screen = point;
+        }
+        return ok;
+    };
+
+    auto drawLabel = [&painter](const QPoint& anchor, const QString& text,
+                                const QColor& color) {
+        QFont font = painter.font();
+        font.setPointSizeF(9.0);
+        font.setBold(true);
+        painter.setFont(font);
+        const QFontMetrics metrics(font);
+        QRect box = metrics.boundingRect(text).translated(anchor);
+        box.adjust(-6, -3, 6, 3);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(18, 18, 18, 200));
+        painter.drawRoundedRect(box, 4, 4);
+        painter.setPen(color);
+        painter.drawText(box, Qt::AlignCenter, text);
+    };
+
+    painter.setBrush(Qt::NoBrush);
+    for (const Measurement& measurement : m_measurements) {
+        if (measurement.type == 2 && measurement.points.size() >= 2) {
+            const QVector3D mn = measurement.points[0];
+            const QVector3D mx = measurement.points[1];
+            QVector<QPoint> corners(8);
+            bool valid = true;
+            for (int c = 0; c < 8; ++c) {
+                const QVector3D corner((c & 1) ? mx.x() : mn.x(),
+                                       (c & 2) ? mx.y() : mn.y(),
+                                       (c & 4) ? mx.z() : mn.z());
+                if (!project(corner, &corners[c])) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (!valid) {
+                continue;
+            }
+            static const int edges[12][2] = {
+                {0, 1}, {0, 2}, {0, 4}, {1, 3}, {1, 5}, {2, 3},
+                {2, 6}, {3, 7}, {4, 5}, {4, 6}, {5, 7}, {6, 7}};
+            QPen pen(QColor(255, 200, 80, 220));
+            pen.setWidthF(1.5);
+            painter.setPen(pen);
+            for (const auto& edge : edges) {
+                painter.drawLine(corners[edge[0]], corners[edge[1]]);
+            }
+            QPoint center;
+            if (project((mn + mx) * 0.5f, &center)) {
+                drawLabel(center, measurement.text, QColor(255, 220, 130));
+            }
+            continue;
+        }
+
+        QVector<QPoint> screen;
+        bool valid = !measurement.points.isEmpty();
+        for (const QVector3D& point : measurement.points) {
+            QPoint projected;
+            if (!project(point, &projected)) {
+                valid = false;
+                break;
+            }
+            screen.append(projected);
+        }
+        if (!valid || screen.isEmpty()) {
+            continue;
+        }
+
+        QPen pen(QColor(110, 220, 255, 230));
+        pen.setWidthF(2.0);
+        painter.setPen(pen);
+        if (measurement.type == 0 && screen.size() >= 2) {
+            painter.drawLine(screen[0], screen[1]);
+            painter.setBrush(QColor(110, 220, 255));
+            painter.drawEllipse(screen[0], 3, 3);
+            painter.drawEllipse(screen[1], 3, 3);
+            painter.setBrush(Qt::NoBrush);
+            const QPoint midpoint((screen[0].x() + screen[1].x()) / 2,
+                                  (screen[0].y() + screen[1].y()) / 2);
+            drawLabel(midpoint + QPoint(0, -12),
+                      measurement.text, QColor(160, 235, 255));
+        } else if (measurement.type == 1 && screen.size() >= 3) {
+            painter.drawLine(screen[1], screen[0]);
+            painter.drawLine(screen[1], screen[2]);
+            painter.setBrush(QColor(110, 220, 255));
+            painter.drawEllipse(screen[1], 3, 3);
+            painter.setBrush(Qt::NoBrush);
+            drawLabel(screen[1] + QPoint(10, -12), measurement.text,
+                      QColor(160, 235, 255));
+        }
+    }
+
+    if (!m_pendingMeasurePoints.isEmpty()) {
+        painter.setPen(QPen(QColor(255, 220, 120), 2));
+        painter.setBrush(QColor(255, 220, 120));
+        for (const QVector3D& point : m_pendingMeasurePoints) {
+            QPoint screen;
+            if (project(point, &screen)) {
+                painter.drawEllipse(screen, 3, 3);
+            }
+        }
+        painter.setBrush(Qt::NoBrush);
+    }
+
+    if (m_annotationsVisible) {
+        for (const Annotation& annotation : m_annotations) {
+            if (!annotation.visible) {
+                continue;
+            }
+            QPoint anchor;
+            if (!project(annotation.anchor, &anchor)) {
+                continue;
+            }
+            const QPoint labelPos = anchor + QPoint(22, -34);
+            QPen leader(QColor(255, 255, 255, 170));
+            leader.setWidthF(1.2);
+            painter.setPen(leader);
+            painter.drawLine(anchor, labelPos);
+            painter.setBrush(QColor(255, 255, 255, 220));
+            painter.setPen(Qt::NoPen);
+            painter.drawEllipse(anchor, 3, 3);
+            painter.setBrush(Qt::NoBrush);
+            drawLabel(labelPos, annotation.text, QColor(255, 255, 255));
+        }
+    }
+}
+
+QImage RhiWidget::composeOverlay(const QImage& image) const {
+    if (image.isNull() || !hasSceneOverlay()) {
+        return image;
+    }
+    QImage result = image;
+    QPainter painter(&result);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const qreal sx = qreal(result.width()) / qreal(qMax(1, width()));
+    const qreal sy = qreal(result.height()) / qreal(qMax(1, height()));
+    painter.scale(sx, sy);
+    paintSceneOverlay(painter);
+    return result;
 }
 
 void RhiWidget::setRenderMode(int mode) {
@@ -2269,6 +2751,21 @@ void RhiWidget::mousePressEvent(QMouseEvent* e) {
     m_activeButton = e->button();
     m_boxSelecting = false;
 
+    // 测量/标注模式优先消费左键点击
+    if (e->button() == Qt::LeftButton && m_measureMode > 0) {
+        QVector3D point;
+        if (pickWorldPoint(e->pos(), &point)) {
+            if (m_measureMode == 3) {
+                emit annotationPicked(point);
+                setMeasureMode(0);
+            } else {
+                addMeasurePoint(point);
+            }
+        }
+        m_activeButton = Qt::NoButton;
+        return;
+    }
+
     // gizmo 优先于框选/拾取
     if (e->button() == Qt::LeftButton && m_toolMode == ToolMode::Select) {
         const int hit = gizmoHitTest(e->pos());
@@ -2401,7 +2898,7 @@ void RhiWidget::wheelEvent(QWheelEvent* e) {
 }
 
 void RhiWidget::saveScreenshot(const QString& filePath) {
-    const QImage image = grabFramebuffer();
+    const QImage image = composeOverlay(grabFramebuffer());
     if (image.isNull()) {
         qWarning() << "Failed to grab framebuffer";
         return;
@@ -2413,7 +2910,7 @@ void RhiWidget::saveScreenshot(const QString& filePath) {
 
 bool RhiWidget::saveScreenshotEx(const QString& filePath, const QString& format,
                                  int quality) {
-    const QImage image = grabFramebuffer();
+    const QImage image = composeOverlay(grabFramebuffer());
     if (image.isNull()) {
         qWarning() << "Failed to grab framebuffer";
         return false;
@@ -2443,7 +2940,7 @@ bool RhiWidget::saveScreenshotScaled(const QString& filePath, int width, int hei
 
     const QImage scaled = image.scaled(qMax(1, width), qMax(1, height),
                                        Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    return scaled.save(filePath);
+    return composeOverlay(scaled).save(filePath);
 }
 
 QString RhiWidget::getModelStatistics() const {

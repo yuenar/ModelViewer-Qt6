@@ -19,6 +19,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #include <QDockWidget>
@@ -43,6 +44,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -58,6 +60,7 @@
 #include <QTreeWidgetItem>
 #include <QUndoCommand>
 #include <QUndoStack>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrent>
 #include <QtMath>
@@ -106,6 +109,86 @@ class NodeTransformCommand : public QUndoCommand {
   int m_node = -1;
   MainWindow::MeshParams m_old;
   MainWindow::MeshParams m_new;
+};
+
+bool sameMaterial(const Material& a, const Material& b) {
+  return a.ambient == b.ambient && a.diffuse == b.diffuse &&
+         a.specular == b.specular && a.shininess == b.shininess &&
+         a.metallic == b.metallic && a.roughness == b.roughness &&
+         a.opacity == b.opacity && a.alphaMode == b.alphaMode &&
+         a.alphaCutoff == b.alphaCutoff && a.normalScale == b.normalScale &&
+         a.normalFlipY == b.normalFlipY;
+}
+
+bool sameMeshState(const MainWindow::MeshEditState& a,
+                   const MainWindow::MeshEditState& b) {
+  return a.name == b.name && a.visible == b.visible &&
+         a.transform == b.transform && sameMaterial(a.material, b.material);
+}
+
+/// @brief 统一的对象状态撤销命令（名称/可见性/变换/材质）
+class MeshStateCommand : public QUndoCommand {
+ public:
+  MeshStateCommand(MainWindow* window,
+                   const QVector<MainWindow::MeshEditState>& before,
+                   const QVector<MainWindow::MeshEditState>& after,
+                   const QString& text)
+      : m_window(window), m_before(before), m_after(after) {
+    setText(text);
+  }
+
+  void undo() override { m_window->applyMeshEditStates(m_before); }
+  void redo() override { m_window->applyMeshEditStates(m_after); }
+
+ private:
+  MainWindow* m_window = nullptr;
+  QVector<MainWindow::MeshEditState> m_before;
+  QVector<MainWindow::MeshEditState> m_after;
+};
+
+/// @brief 删除对象撤销命令
+class DeleteMeshesCommand : public QUndoCommand {
+ public:
+  DeleteMeshesCommand(MainWindow* window,
+                      const QVector<MainWindow::MeshSnapshot>& snapshots,
+                      const QVector<int>& selection)
+      : m_window(window), m_snapshots(snapshots), m_selection(selection) {
+    setText(QString("Delete %1 Object(s)").arg(snapshots.size()));
+  }
+
+  void undo() override {
+    m_window->restoreMeshSnapshots(m_snapshots, m_selection);
+  }
+  void redo() override {
+    QVector<int> indices;
+    indices.reserve(m_snapshots.size());
+    for (const MainWindow::MeshSnapshot& snapshot : m_snapshots) {
+      indices.append(snapshot.index);
+    }
+    m_window->deleteMeshes(indices);
+  }
+
+ private:
+  MainWindow* m_window = nullptr;
+  QVector<MainWindow::MeshSnapshot> m_snapshots;
+  QVector<int> m_selection;
+};
+
+/// @brief 复制对象撤销命令
+class DuplicateMeshesCommand : public QUndoCommand {
+ public:
+  DuplicateMeshesCommand(MainWindow* window, const QVector<int>& originals)
+      : m_window(window), m_originals(originals) {
+    setText(QString("Duplicate %1 Object(s)").arg(originals.size()));
+  }
+
+  void undo() override { m_window->deleteMeshes(m_copies); }
+  void redo() override { m_copies = m_window->duplicateMeshes(m_originals); }
+
+ private:
+  MainWindow* m_window = nullptr;
+  QVector<int> m_originals;
+  QVector<int> m_copies;
 };
 
 /// @brief 树行类型（节点 / 网格叶）
@@ -256,6 +339,7 @@ int MainWindow::createDocument(const QString& label) {
     Document doc;
     doc.view = new RhiWidget(m_tabs);
     doc.undoStack = new QUndoStack(this);
+    doc.undoStack->setUndoLimit(100);
     m_documents.append(doc);
 
     const int index = m_documents.size() - 1;
@@ -325,6 +409,20 @@ int MainWindow::createDocument(const QString& label) {
         m_gizmoTargetNode = -1;
         updateTransformUi();
     });
+    connect(view, &RhiWidget::annotationPicked, this,
+            [this, view](const QVector3D& anchor) {
+                if (view != m_rhiWidget) {
+                    return;
+                }
+                bool ok = false;
+                const QString text = QInputDialog::getText(
+                    this, "Add Annotation", "Text:", QLineEdit::Normal,
+                    QString(), &ok);
+                if (ok && !text.trimmed().isEmpty()) {
+                    view->addAnnotation(anchor, text);
+                    statusBar()->showMessage("Annotation added", 2000);
+                }
+            });
     connect(view, &RhiWidget::projectionChanged, this,
             [this, view](bool orthographic) {
                 if (view == m_rhiWidget) {
@@ -367,6 +465,27 @@ void MainWindow::activateDocument(int index) {
 void MainWindow::closeDocument(int index) {
     if (index < 0 || index >= m_documents.size()) {
         return;
+    }
+
+    Document& closing = m_documents[index];
+    if (closing.view && closing.view->meshCount() > 0 &&
+        closing.undoStack && !closing.undoStack->isClean()) {
+        const QMessageBox::StandardButton answer = QMessageBox::question(
+            this, "Unsaved Changes",
+            "This document has unsaved changes. Save a project before closing?",
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+            QMessageBox::Save);
+        if (answer == QMessageBox::Cancel) {
+            return;
+        }
+        if (answer == QMessageBox::Save) {
+            if (index != m_currentDoc) {
+                activateDocument(index);
+            }
+            if (!saveProjectInternal(false, false)) {
+                return;
+            }
+        }
     }
 
     if (m_pendingDoc == index) {
@@ -415,6 +534,7 @@ void MainWindow::saveCurrentDocumentState() {
     }
     Document& doc = m_documents[m_currentDoc];
     doc.filePath = m_currentFilePath;
+    doc.projectPath = m_currentProjectPath;
     doc.paramsSource = m_paramsSource;
     doc.params = m_meshParams;
     doc.committed = m_committedParams;
@@ -427,6 +547,7 @@ void MainWindow::loadDocumentState(int index) {
     const Document& doc = m_documents[index];
     m_rhiWidget = doc.view;
     m_currentFilePath = doc.filePath;
+    m_currentProjectPath = doc.projectPath;
     m_paramsSource = doc.paramsSource;
     m_meshParams = doc.params;
     m_committedParams = doc.committed;
@@ -485,9 +606,34 @@ void MainWindow::setupMenus() {
     exportAction->setShortcut(QKeySequence::SaveAs);
     connect(exportAction, &QAction::triggered, this, &MainWindow::onExportModel);
 
+    fileMenu->addSeparator();
+    QAction* openProjectAction = fileMenu->addAction("Open &Project...");
+    openProjectAction->setShortcut(QKeySequence("Ctrl+Shift+O"));
+    connect(openProjectAction, &QAction::triggered, this, [this]() {
+        const QString path = QFileDialog::getOpenFileName(
+            this, "Open Project", QString(),
+            "ModelViewer Project (*.mvproj);;All Files (*)");
+        if (!path.isEmpty() && !openProject(path)) {
+            QMessageBox::warning(this, "Open Project",
+                                 QString("Failed to open project:\n%1").arg(path));
+        }
+    });
+    QAction* saveProjectAction = fileMenu->addAction("Save Pro&ject");
+    saveProjectAction->setShortcut(QKeySequence("Ctrl+Shift+S"));
+    connect(saveProjectAction, &QAction::triggered, this,
+            [this]() { saveProjectInternal(false, false); });
+    QAction* saveProjectAsAction = fileMenu->addAction("Save Project &As...");
+    connect(saveProjectAsAction, &QAction::triggered, this,
+            [this]() { saveProjectInternal(true, false); });
+    QAction* packProjectAction =
+        fileMenu->addAction("Save Project with &Assets...");
+    connect(packProjectAction, &QAction::triggered, this,
+            [this]() { saveProjectInternal(true, true); });
+
     m_recentMenu = fileMenu->addMenu("Recent &Files");
     QSettings settings;
     m_recentFiles = settings.value("recentFiles").toStringList();
+    m_pinnedFiles = settings.value("pinnedFiles").toStringList();
     updateRecentMenu();
 
     fileMenu->addSeparator();
@@ -503,6 +649,17 @@ void MainWindow::setupMenus() {
     QAction* redoAction = editMenu->addAction("&Redo");
     redoAction->setShortcut(QKeySequence::Redo);
     connect(redoAction, &QAction::triggered, this, [this]() { m_undoStack->redo(); });
+    QAction* undoInfoAction = editMenu->addAction("Undo &History...");
+    connect(undoInfoAction, &QAction::triggered, this, [this]() {
+        QMessageBox::information(
+            this, "Undo History",
+            QString("Commands: %1\nLimit: %2\n\n"
+                    "Deleting objects stores their mesh snapshots in the "
+                    "undo stack; very large deletions may use significant "
+                    "memory.")
+                .arg(m_undoStack->count())
+                .arg(m_undoStack->undoLimit()));
+    });
 
     editMenu->addSeparator();
     QAction* duplicateAction = editMenu->addAction("&Duplicate Object");
@@ -939,6 +1096,76 @@ void MainWindow::setupMenus() {
         }
     });
 
+    // ── 测量与标注 ──────────────────────────────────────────
+    QMenu* measureMenu = toolsMenu->addMenu("&Measure");
+    QAction* distanceAction = measureMenu->addAction("&Distance (2 points)");
+    connect(distanceAction, &QAction::triggered, this, [this]() {
+        if (m_rhiWidget) {
+            m_rhiWidget->setMeasureMode(1);
+            statusBar()->showMessage("Click two points to measure distance", 3000);
+        }
+    });
+    QAction* angleAction = measureMenu->addAction("&Angle (3 points)");
+    connect(angleAction, &QAction::triggered, this, [this]() {
+        if (m_rhiWidget) {
+            m_rhiWidget->setMeasureMode(2);
+            statusBar()->showMessage("Click three points to measure angle", 3000);
+        }
+    });
+    QAction* bboxAction = measureMenu->addAction("&Bounding Box Size");
+    connect(bboxAction, &QAction::triggered, this, [this]() {
+        if (m_rhiWidget) {
+            m_rhiWidget->addBoundingBoxMeasurement();
+            statusBar()->showMessage("Bounding box measured", 2000);
+        }
+    });
+    QAction* annotationAction = measureMenu->addAction("Add &Annotation...");
+    connect(annotationAction, &QAction::triggered, this, [this]() {
+        if (m_rhiWidget) {
+            m_rhiWidget->setMeasureMode(3);
+            statusBar()->showMessage("Click a point to anchor the annotation", 3000);
+        }
+    });
+    QAction* showAnnotationsAction =
+        measureMenu->addAction("&Show Annotations");
+    showAnnotationsAction->setCheckable(true);
+    showAnnotationsAction->setChecked(true);
+    connect(showAnnotationsAction, &QAction::toggled, this, [this](bool on) {
+        if (m_rhiWidget) {
+            m_rhiWidget->setAnnotationsVisible(on);
+        }
+    });
+    measureMenu->addSeparator();
+    QAction* clearMeasurementsAction =
+        measureMenu->addAction("Clear &Measurements");
+    connect(clearMeasurementsAction, &QAction::triggered, this, [this]() {
+        if (m_rhiWidget) {
+            m_rhiWidget->clearMeasurements();
+        }
+    });
+    QAction* clearAnnotationsAction =
+        measureMenu->addAction("Clear A&nnotations");
+    connect(clearAnnotationsAction, &QAction::triggered, this, [this]() {
+        if (m_rhiWidget) {
+            m_rhiWidget->clearAnnotations();
+        }
+    });
+    QMenu* unitMenu = measureMenu->addMenu("&Units");
+    auto* unitGroup = new QActionGroup(this);
+    const QStringList unitNames = {"Millimeters", "Centimeters", "Meters",
+                                   "Inches"};
+    for (int i = 0; i < unitNames.size(); ++i) {
+        QAction* unitAction = unitMenu->addAction(unitNames[i]);
+        unitAction->setCheckable(true);
+        unitAction->setChecked(i == 2);
+        unitGroup->addAction(unitAction);
+        connect(unitAction, &QAction::triggered, this, [this, i]() {
+            if (m_rhiWidget) {
+                m_rhiWidget->setMeasureUnit(i);
+            }
+        });
+    }
+
     // ── 动画 ────────────────────────────────────────────────
     QMenu* animationMenu = toolsMenu->addMenu("&Animation");
     QAction* playAction = animationMenu->addAction("&Play / Pause");
@@ -1237,13 +1464,12 @@ void MainWindow::refreshObjectList() {
         m_objectStamps.clear();
         m_lastObjectSnapshots.clear();
     } else if (m_meshParams.size() != meshCount) {
-        // 编辑操作（删除/复制）后按当前对象变换重建参数，避免丢失已有变换
+        // 编辑操作（删除/复制/撤销）后按当前对象变换重建参数，保留撤销历史
         m_meshParams.resize(meshCount);
         for (int i = 0; i < meshCount; ++i) {
             m_meshParams[i] = decomposeParams(m_rhiWidget->meshTransform(i));
         }
         m_committedParams = m_meshParams;
-        m_undoStack->clear();
     }
 
     m_updatingObjectUi = true;
@@ -1414,6 +1640,169 @@ void MainWindow::applyObjectFilter(const QString& text) {
     }
 }
 
+QVector<MainWindow::MeshEditState> MainWindow::captureMeshStates(
+    const QVector<int>& indices) const {
+    QVector<MeshEditState> states;
+    if (!m_rhiWidget) {
+        return states;
+    }
+    states.reserve(indices.size());
+    for (int index : indices) {
+        if (index < 0 || index >= m_rhiWidget->meshCount()) {
+            continue;
+        }
+        MeshEditState state;
+        state.index = index;
+        state.name = m_rhiWidget->meshName(index);
+        state.visible = m_rhiWidget->isMeshVisible(index);
+        state.transform = m_rhiWidget->meshTransform(index);
+        state.material = m_rhiWidget->meshMaterial(index);
+        states.append(state);
+    }
+    return states;
+}
+
+void MainWindow::pushMeshStateCommand(
+    const QVector<MeshEditState>& before, const QString& text) {
+    if (!m_rhiWidget || before.isEmpty()) {
+        return;
+    }
+    QVector<int> indices;
+    indices.reserve(before.size());
+    for (const MeshEditState& state : before) {
+        indices.append(state.index);
+    }
+    const QVector<MeshEditState> after = captureMeshStates(indices);
+    QVector<MeshEditState> changedBefore;
+    QVector<MeshEditState> changedAfter;
+    for (int i = 0; i < before.size() && i < after.size(); ++i) {
+        if (!sameMeshState(before[i], after[i])) {
+            changedBefore.append(before[i]);
+            changedAfter.append(after[i]);
+        }
+    }
+    if (changedBefore.isEmpty()) {
+        return;
+    }
+    m_undoStack->push(
+        new MeshStateCommand(this, changedBefore, changedAfter, text));
+}
+
+void MainWindow::applyMeshEditStates(const QVector<MeshEditState>& states) {
+    if (!m_rhiWidget) {
+        return;
+    }
+    m_updatingObjectUi = true;
+    for (const MeshEditState& state : states) {
+        if (state.index < 0 || state.index >= m_rhiWidget->meshCount()) {
+            continue;
+        }
+        if (m_rhiWidget->meshName(state.index) != state.name) {
+            m_rhiWidget->renameMeshAt(state.index, state.name);
+        }
+        if (m_rhiWidget->isMeshVisible(state.index) != state.visible) {
+            m_rhiWidget->setMeshVisible(state.index, state.visible);
+        }
+        if (m_rhiWidget->meshTransform(state.index) != state.transform) {
+            m_rhiWidget->setMeshTransform(state.index, state.transform);
+        }
+        if (!sameMaterial(m_rhiWidget->meshMaterial(state.index),
+                          state.material)) {
+            m_rhiWidget->setMeshMaterial(state.index, state.material);
+        }
+    }
+    m_updatingObjectUi = false;
+    rebuildMeshParamsFromWidget();
+    refreshObjectList();
+    updateTransformUi();
+}
+
+void MainWindow::rebuildMeshParamsFromWidget() {
+    if (!m_rhiWidget) {
+        return;
+    }
+    const int count = m_rhiWidget->meshCount();
+    m_meshParams.resize(count);
+    for (int i = 0; i < count; ++i) {
+        m_meshParams[i] = decomposeParams(m_rhiWidget->meshTransform(i));
+    }
+    m_committedParams = m_meshParams;
+}
+
+void MainWindow::deleteMeshes(const QVector<int>& indices) {
+    if (!m_rhiWidget) {
+        return;
+    }
+    QVector<int> sorted;
+    for (int index : indices) {
+        if (index >= 0 && index < m_rhiWidget->meshCount() &&
+            !sorted.contains(index)) {
+            sorted.append(index);
+        }
+    }
+    std::sort(sorted.begin(), sorted.end(), [](int a, int b) { return a > b; });
+
+    m_updatingObjectUi = true;
+    for (int index : sorted) {
+        m_rhiWidget->removeMeshAt(index);
+    }
+    m_updatingObjectUi = false;
+    rebuildMeshParamsFromWidget();
+    refreshObjectList();
+}
+
+void MainWindow::restoreMeshSnapshots(
+    const QVector<MeshSnapshot>& snapshots, const QVector<int>& selection) {
+    if (!m_rhiWidget || snapshots.isEmpty()) {
+        return;
+    }
+    m_updatingObjectUi = true;
+    for (const MeshSnapshot& snapshot : snapshots) {
+        if (!m_rhiWidget->insertMeshAt(snapshot.index, snapshot.base,
+                                       snapshot.name, snapshot.node,
+                                       snapshot.local, snapshot.visible)) {
+            continue;
+        }
+        m_rhiWidget->setMeshMaterial(snapshot.index, snapshot.material);
+    }
+    m_rhiWidget->setSelectedMeshes(selection);
+    m_updatingObjectUi = false;
+    rebuildMeshParamsFromWidget();
+    refreshObjectList();
+}
+
+QVector<int> MainWindow::duplicateMeshes(const QVector<int>& indices) {
+    QVector<int> copies;
+    if (!m_rhiWidget) {
+        return copies;
+    }
+    QVector<int> sorted;
+    for (int index : indices) {
+        if (index >= 0 && index < m_rhiWidget->meshCount() &&
+            !sorted.contains(index)) {
+            sorted.append(index);
+        }
+    }
+    std::sort(sorted.begin(), sorted.end());
+
+    int offset = 0;
+    m_updatingObjectUi = true;
+    for (int original : sorted) {
+        const int copyIndex = m_rhiWidget->duplicateMeshAt(original + offset);
+        if (copyIndex >= 0) {
+            copies.append(copyIndex);
+            ++offset;
+        }
+    }
+    m_updatingObjectUi = false;
+    if (!copies.isEmpty()) {
+        m_rhiWidget->setSelectedMeshes(copies);
+        rebuildMeshParamsFromWidget();
+        refreshObjectList();
+    }
+    return copies;
+}
+
 void MainWindow::updateTransformUi() {
     if (!m_rhiWidget) {
         return;
@@ -1506,6 +1895,12 @@ void MainWindow::onObjectItemChanged(QTreeWidgetItem* item, int column) {
     const int index = item->data(0, TreeItemIndexRole).toInt();
     const bool checked = item->checkState(0) != Qt::Unchecked;
 
+    const QVector<int> affected =
+        (type == TreeItemNode)
+            ? m_rhiWidget->sceneNodeMeshes(index)
+            : QVector<int>{index};
+    const QVector<MeshEditState> before = captureMeshStates(affected);
+
     m_updatingObjectUi = true;
     if (type == TreeItemNode) {
         m_rhiWidget->setSceneNodeVisible(index, checked);
@@ -1513,6 +1908,7 @@ void MainWindow::onObjectItemChanged(QTreeWidgetItem* item, int column) {
         m_rhiWidget->setMeshVisible(index, checked);
     }
     m_updatingObjectUi = false;
+    pushMeshStateCommand(before, checked ? "Show Objects" : "Hide Objects");
     refreshObjectList();
 }
 
@@ -1658,10 +2054,16 @@ void MainWindow::onResetTransform() {
     }
 
     if (m_selectedNode >= 0) {
+        const MeshParams before =
+            decomposeParams(m_rhiWidget->sceneNodeTransform(m_selectedNode));
         m_updatingObjectUi = true;
         m_rhiWidget->resetSceneNodeTransform(m_selectedNode);
         m_updatingObjectUi = false;
         m_nodeCommittedParams[m_selectedNode] = MeshParams();
+        if (before != MeshParams()) {
+            m_undoStack->push(new NodeTransformCommand(
+                this, m_selectedNode, before, MeshParams()));
+        }
         updateTransformUi();
         return;
     }
@@ -1670,37 +2072,65 @@ void MainWindow::onResetTransform() {
     if (selection.isEmpty()) {
         return;
     }
-    if (m_meshParams.size() != m_rhiWidget->meshCount()) {
-        m_meshParams.resize(m_rhiWidget->meshCount());
-    }
-
+    const QVector<MeshEditState> before = captureMeshStates(selection);
     m_updatingObjectUi = true;
     for (int index : selection) {
-        if (index < 0 || index >= m_meshParams.size()) {
+        if (index < 0 || index >= m_rhiWidget->meshCount()) {
             continue;
         }
-        m_meshParams[index] = MeshParams();
         m_rhiWidget->setMeshTransform(index, QMatrix4x4());
     }
-    if (m_committedParams.size() != m_meshParams.size()) {
-        m_committedParams = m_meshParams;
-    }
     m_updatingObjectUi = false;
-    updateTransformUi();
+    pushMeshStateCommand(before, "Reset Transform");
+    rebuildMeshParamsFromWidget();
+    refreshObjectList();
 }
 
 void MainWindow::onShowAllObjects() {
+    if (!m_rhiWidget) {
+        return;
+    }
+    QVector<int> all;
+    for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
+        all.append(i);
+    }
+    const QVector<MeshEditState> before = captureMeshStates(all);
+    m_updatingObjectUi = true;
     m_rhiWidget->showAllMeshes(true);
+    m_updatingObjectUi = false;
+    pushMeshStateCommand(before, "Show All Objects");
     refreshObjectList();
 }
 
 void MainWindow::onHideAllObjects() {
+    if (!m_rhiWidget) {
+        return;
+    }
+    QVector<int> all;
+    for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
+        all.append(i);
+    }
+    const QVector<MeshEditState> before = captureMeshStates(all);
+    m_updatingObjectUi = true;
     m_rhiWidget->showAllMeshes(false);
+    m_updatingObjectUi = false;
+    pushMeshStateCommand(before, "Hide All Objects");
     refreshObjectList();
 }
 
 void MainWindow::onSwapVisibility() {
+    if (!m_rhiWidget) {
+        return;
+    }
+    QVector<int> all;
+    for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
+        all.append(i);
+    }
+    const QVector<MeshEditState> before = captureMeshStates(all);
+    m_updatingObjectUi = true;
     m_rhiWidget->swapMeshVisibility();
+    m_updatingObjectUi = false;
+    pushMeshStateCommand(before, "Swap Visibility");
     refreshObjectList();
 }
 
@@ -1713,9 +2143,13 @@ void MainWindow::onShowSelectedObjects(bool visible) {
         statusBar()->showMessage("Select an object first", 2000);
         return;
     }
+    const QVector<MeshEditState> before = captureMeshStates(selection);
+    m_updatingObjectUi = true;
     for (int index : selection) {
         m_rhiWidget->setMeshVisible(index, visible);
     }
+    m_updatingObjectUi = false;
+    pushMeshStateCommand(before, visible ? "Show Objects" : "Hide Objects");
     refreshObjectList();
     statusBar()->showMessage(
         QString("%1 %2 selected object(s)")
@@ -1745,11 +2179,16 @@ void MainWindow::onColorSelectedObjects() {
         return;
     }
 
+    const QVector<MeshEditState> before = captureMeshStates(selection);
     const QVector3D rgb(float(color.redF()), float(color.greenF()),
                         float(color.blueF()));
+    m_updatingObjectUi = true;
     for (int index : selection) {
         setMeshColor(index, rgb);
     }
+    m_updatingObjectUi = false;
+    pushMeshStateCommand(before, "Assign Color");
+    refreshObjectList();
     statusBar()->showMessage(
         QString("Color applied to %1 object(s)").arg(selection.size()), 2000);
 }
@@ -1763,9 +2202,17 @@ void MainWindow::onIsolateSelection() {
         statusBar()->showMessage("Select an object first", 2000);
         return;
     }
+    QVector<int> all;
+    for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
+        all.append(i);
+    }
+    const QVector<MeshEditState> before = captureMeshStates(all);
+    m_updatingObjectUi = true;
     for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
         m_rhiWidget->setMeshVisible(i, keep.contains(i));
     }
+    m_updatingObjectUi = false;
+    pushMeshStateCommand(before, "Isolate Objects");
     refreshObjectList();
     statusBar()->showMessage(
         QString("Isolated %1 object(s)").arg(keep.size()), 2000);
@@ -1799,9 +2246,17 @@ void MainWindow::onShowParentChain() {
         statusBar()->showMessage("Select an object first", 2000);
         return;
     }
+    QVector<int> all;
+    for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
+        all.append(i);
+    }
+    const QVector<MeshEditState> before = captureMeshStates(all);
+    m_updatingObjectUi = true;
     for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
         m_rhiWidget->setMeshVisible(i, keep.contains(i));
     }
+    m_updatingObjectUi = false;
+    pushMeshStateCommand(before, "Show Parent Chain");
     refreshObjectList();
     statusBar()->showMessage(
         QString("Showing parent chain with %1 object(s)").arg(keep.size()), 2000);
@@ -1816,25 +2271,10 @@ void MainWindow::onDuplicateObject() {
         statusBar()->showMessage("Select an object first", 2000);
         return;
     }
-
     std::sort(selection.begin(), selection.end());
-    QVector<int> copies;
-    int offset = 0;
-    m_updatingObjectUi = true;
-    for (int original : selection) {
-        const int copyIndex = m_rhiWidget->duplicateMeshAt(original + offset);
-        if (copyIndex >= 0) {
-            copies.append(copyIndex);
-            ++offset;
-        }
-    }
-    m_updatingObjectUi = false;
-    if (!copies.isEmpty()) {
-        m_rhiWidget->setSelectedMeshes(copies);
-        refreshObjectList();
-        statusBar()->showMessage(
-            QString("Duplicated %1 object(s)").arg(copies.size()), 2000);
-    }
+    m_undoStack->push(new DuplicateMeshesCommand(this, selection));
+    statusBar()->showMessage(
+        QString("Duplicated %1 object(s)").arg(selection.size()), 2000);
 }
 
 void MainWindow::onRenameObject() {
@@ -1851,7 +2291,13 @@ void MainWindow::onRenameObject() {
     const QString name = QInputDialog::getText(
         this, "Rename Object", "Name:", QLineEdit::Normal,
         m_rhiWidget->meshName(index), &ok);
-    if (ok && m_rhiWidget->renameMeshAt(index, name)) {
+    if (!ok) {
+        return;
+    }
+    const QVector<MeshEditState> before =
+        captureMeshStates(QVector<int>{index});
+    if (m_rhiWidget->renameMeshAt(index, name)) {
+        pushMeshStateCommand(before, "Rename Object");
         refreshObjectList();
         statusBar()->showMessage("Object renamed", 2000);
     }
@@ -1868,23 +2314,29 @@ void MainWindow::onDeleteObject() {
     }
 
     std::sort(selection.begin(), selection.end(),
-              [](int a, int b) { return a > b; });
-    m_updatingObjectUi = true;
+              [](int a, int b) { return a < b; });
+    QVector<MeshSnapshot> snapshots;
+    snapshots.reserve(selection.size());
     for (int index : selection) {
-        m_rhiWidget->removeMeshAt(index);
+        if (index < 0 || index >= m_rhiWidget->meshCount()) {
+            continue;
+        }
+        MeshSnapshot snapshot;
+        snapshot.index = index;
+        snapshot.base = m_rhiWidget->baseMeshAt(index);
+        snapshot.name = m_rhiWidget->meshName(index);
+        snapshot.node = m_rhiWidget->meshLeafNode(index);
+        snapshot.local = m_rhiWidget->meshTransform(index);
+        snapshot.visible = m_rhiWidget->isMeshVisible(index);
+        snapshot.material = m_rhiWidget->meshMaterial(index);
+        snapshots.append(snapshot);
     }
-    m_updatingObjectUi = false;
-
-    m_meshParams.clear();
-    m_committedParams.clear();
-    for (int i = 0; i < m_rhiWidget->meshCount(); ++i) {
-        m_meshParams.append(decomposeParams(m_rhiWidget->meshTransform(i)));
+    if (snapshots.isEmpty()) {
+        return;
     }
-    m_committedParams = m_meshParams;
-    m_undoStack->clear();
-    refreshObjectList();
+    m_undoStack->push(new DeleteMeshesCommand(this, snapshots, selection));
     statusBar()->showMessage(
-        QString("Deleted %1 object(s)").arg(selection.size()), 2000);
+        QString("Deleted %1 object(s)").arg(snapshots.size()), 2000);
 }
 
 QAction* MainWindow::modeAction(int mode) const {
@@ -2173,6 +2625,62 @@ QJsonObject MainWindow::captureSceneState() const {
     }
     root.insert("nodeTransforms", nodeTransforms);
 
+    // 后期、阴影、灯光与测量/标注状态
+    root.insert("tonemapping", m_rhiWidget->isToneMappingEnabled());
+    root.insert("exposure", double(m_rhiWidget->exposure()));
+    root.insert("bloom", m_rhiWidget->isBloomEnabled());
+    root.insert("bloomIntensity", double(m_rhiWidget->bloomIntensity()));
+    root.insert("vignette", m_rhiWidget->isVignetteEnabled());
+    root.insert("outline", m_rhiWidget->isOutlineEnabled());
+    root.insert("shadowResolution", m_rhiWidget->shadowMapResolution());
+    root.insert("shadowSoftness", double(m_rhiWidget->shadowSoftness()));
+    root.insert("shadowDebug", m_rhiWidget->isShadowDebugView());
+
+    QJsonArray lights;
+    for (const Light& light : m_rhiWidget->lights()) {
+        QJsonObject entry;
+        entry.insert("type", int(light.type));
+        entry.insert("position", vecToArray(light.position));
+        entry.insert("direction", vecToArray(light.direction));
+        entry.insert("color", vecToArray(light.color));
+        entry.insert("intensity", double(light.intensity));
+        entry.insert("range", double(light.range));
+        entry.insert("innerCone", double(light.innerConeDegrees));
+        entry.insert("outerCone", double(light.outerConeDegrees));
+        entry.insert("enabled", light.enabled);
+        entry.insert("castShadow", light.castShadow);
+        lights.append(entry);
+    }
+    root.insert("lights", lights);
+
+    root.insert("measureUnit", m_rhiWidget->measureUnit());
+    root.insert("annotationsVisible", m_rhiWidget->annotationsVisible());
+    QJsonArray measurements;
+    for (const RhiWidget::Measurement& measurement :
+         m_rhiWidget->measurements()) {
+        QJsonObject entry;
+        entry.insert("type", measurement.type);
+        QJsonArray points;
+        for (const QVector3D& point : measurement.points) {
+            points.append(vecToArray(point));
+        }
+        entry.insert("points", points);
+        entry.insert("text", measurement.text);
+        measurements.append(entry);
+    }
+    root.insert("measurements", measurements);
+
+    QJsonArray annotations;
+    for (const RhiWidget::Annotation& annotation :
+         m_rhiWidget->annotations()) {
+        QJsonObject entry;
+        entry.insert("anchor", vecToArray(annotation.anchor));
+        entry.insert("text", annotation.text);
+        entry.insert("visible", annotation.visible);
+        annotations.append(entry);
+    }
+    root.insert("annotations", annotations);
+
     return root;
 }
 
@@ -2216,6 +2724,105 @@ bool MainWindow::applySceneState(const QJsonObject& root, QString* errorMessage)
     if (root.contains("fxaa") || root.contains("ao")) {
         m_rhiWidget->setPostProcessing(root.value("fxaa").toBool(),
                                        root.value("ao").toBool());
+    }
+    if (root.contains("tonemapping")) {
+        m_rhiWidget->setToneMapping(root.value("tonemapping").toBool());
+    }
+    if (root.contains("exposure")) {
+        m_rhiWidget->setExposure(
+            float(root.value("exposure").toDouble(m_rhiWidget->exposure())));
+    }
+    if (root.contains("bloom")) {
+        m_rhiWidget->setBloomEnabled(root.value("bloom").toBool());
+    }
+    if (root.contains("bloomIntensity")) {
+        m_rhiWidget->setBloomIntensity(float(
+            root.value("bloomIntensity").toDouble(
+                m_rhiWidget->bloomIntensity())));
+    }
+    if (root.contains("vignette")) {
+        m_rhiWidget->setVignetteEnabled(root.value("vignette").toBool());
+    }
+    if (root.contains("outline")) {
+        m_rhiWidget->setOutlineEnabled(root.value("outline").toBool());
+    }
+    if (root.contains("shadowResolution")) {
+        m_rhiWidget->setShadowMapResolution(
+            root.value("shadowResolution").toInt());
+    }
+    if (root.contains("shadowSoftness")) {
+        m_rhiWidget->setShadowSoftness(
+            float(root.value("shadowSoftness").toDouble()));
+    }
+    if (root.contains("shadowDebug")) {
+        m_rhiWidget->setShadowDebugView(root.value("shadowDebug").toBool());
+    }
+
+    const QJsonArray lights = root.value("lights").toArray();
+    if (!lights.isEmpty()) {
+        QVector<Light> parsedLights;
+        for (const QJsonValue& value : lights) {
+            const QJsonObject entry = value.toObject();
+            Light light;
+            light.type = LightType(entry.value("type").toInt(0));
+            light.position =
+                readVec3(entry.value("position"), light.position);
+            light.direction =
+                readVec3(entry.value("direction"), light.direction);
+            light.color = readVec3(entry.value("color"), light.color);
+            light.intensity =
+                float(entry.value("intensity").toDouble(light.intensity));
+            light.range = float(entry.value("range").toDouble(light.range));
+            light.innerConeDegrees = float(
+                entry.value("innerCone").toDouble(light.innerConeDegrees));
+            light.outerConeDegrees = float(
+                entry.value("outerCone").toDouble(light.outerConeDegrees));
+            light.enabled = entry.value("enabled").toBool(light.enabled);
+            light.castShadow =
+                entry.value("castShadow").toBool(light.castShadow);
+            parsedLights.append(light);
+        }
+        if (!parsedLights.isEmpty()) {
+            m_rhiWidget->setLights(parsedLights);
+        }
+    }
+
+    if (root.contains("measureUnit")) {
+        m_rhiWidget->setMeasureUnit(root.value("measureUnit").toInt());
+    }
+    if (root.contains("annotationsVisible")) {
+        m_rhiWidget->setAnnotationsVisible(
+            root.value("annotationsVisible").toBool());
+    }
+    const QJsonArray measurements = root.value("measurements").toArray();
+    if (!measurements.isEmpty()) {
+        QVector<RhiWidget::Measurement> parsed;
+        for (const QJsonValue& value : measurements) {
+            const QJsonObject entry = value.toObject();
+            RhiWidget::Measurement measurement;
+            measurement.type = entry.value("type").toInt(0);
+            for (const QJsonValue& point : entry.value("points").toArray()) {
+                measurement.points.append(
+                    readVec3(point, QVector3D()));
+            }
+            measurement.text = entry.value("text").toString();
+            parsed.append(measurement);
+        }
+        m_rhiWidget->setMeasurements(parsed);
+    }
+    const QJsonArray annotations = root.value("annotations").toArray();
+    if (!annotations.isEmpty()) {
+        QVector<RhiWidget::Annotation> parsed;
+        for (const QJsonValue& value : annotations) {
+            const QJsonObject entry = value.toObject();
+            RhiWidget::Annotation annotation;
+            annotation.anchor =
+                readVec3(entry.value("anchor"), QVector3D());
+            annotation.text = entry.value("text").toString();
+            annotation.visible = entry.value("visible").toBool(true);
+            parsed.append(annotation);
+        }
+        m_rhiWidget->setAnnotations(parsed);
     }
 
     const QJsonObject background = root.value("background").toObject();
@@ -2426,6 +3033,180 @@ bool MainWindow::importSceneState(const QString& path) {
         statusBar()->showMessage(error, 4000);
     }
     return applied;
+}
+
+bool MainWindow::saveProjectTo(const QString& path, bool packAssets) {
+    if (!m_rhiWidget || path.isEmpty()) {
+        return false;
+    }
+
+    QJsonObject root = captureSceneState();
+    root.insert("version", 2);
+    root.insert("project", true);
+
+    const QString modelPath = m_rhiWidget->sourceLabel();
+    const QFileInfo modelInfo(modelPath);
+    const QFileInfo projectInfo(path);
+    QDir projectDir = projectInfo.absoluteDir();
+    QString storedPath = modelPath;
+
+    if (packAssets && modelInfo.exists()) {
+        const QString assetsName = projectInfo.completeBaseName() + "_assets";
+        if (!projectDir.exists(assetsName)) {
+            projectDir.mkdir(assetsName);
+        }
+        const QDir modelDir = modelInfo.absoluteDir();
+        const QStringList files = modelDir.entryList(QDir::Files);
+        for (const QString& name : files) {
+            if (name.endsWith(".mvproj", Qt::CaseInsensitive)) {
+                continue;
+            }
+            const QString source = modelDir.filePath(name);
+            const QString target = projectDir.filePath(assetsName + "/" + name);
+            if (QFileInfo(source) == QFileInfo(target)) {
+                continue;
+            }
+            if (QFile::exists(target)) {
+                QFile::remove(target);
+            }
+            QFile::copy(source, target);
+        }
+        const QString packed = assetsName + "/" + modelInfo.fileName();
+        if (QFile::exists(projectDir.filePath(packed))) {
+            storedPath = packed;
+        }
+    }
+
+    root.insert("modelPath", storedPath);
+    root.insert("modelRelative",
+                modelInfo.exists()
+                    ? projectDir.relativeFilePath(modelInfo.absoluteFilePath())
+                    : QString());
+
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) ||
+        file.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) < 0 ||
+        !file.commit()) {
+        return false;
+    }
+
+    m_currentProjectPath = path;
+    if (m_currentDoc >= 0 && m_currentDoc < m_documents.size()) {
+        m_documents[m_currentDoc].projectPath = path;
+    }
+    if (m_undoStack) {
+        m_undoStack->setClean();
+    }
+    if (m_currentDoc >= 0) {
+        m_tabs->setTabText(m_currentDoc, QFileInfo(path).fileName());
+    }
+    addRecentFile(path);
+    statusBar()->showMessage("Project saved: " + path, 3000);
+    return true;
+}
+
+bool MainWindow::saveProjectInternal(bool saveAs, bool packAssets) {
+    if (!m_rhiWidget) {
+        return false;
+    }
+    QString path = m_currentProjectPath;
+    if (saveAs || path.isEmpty()) {
+        path = QFileDialog::getSaveFileName(
+            this, packAssets ? "Save Project with Assets" : "Save Project",
+            path, "ModelViewer Project (*.mvproj)");
+        if (path.isEmpty()) {
+            return false;
+        }
+        if (QFileInfo(path).suffix().isEmpty()) {
+            path += ".mvproj";
+        }
+    }
+    return saveProjectTo(path, packAssets);
+}
+
+bool MainWindow::openProject(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document =
+        QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        return false;
+    }
+    const QJsonObject root = document.object();
+
+    const QDir projectDir = QFileInfo(path).absoluteDir();
+    QString resolved;
+    const QString storedPath = root.value("modelPath").toString();
+    if (!storedPath.isEmpty()) {
+        const QFileInfo info(storedPath);
+        resolved = info.isAbsolute() ? storedPath
+                                     : projectDir.filePath(storedPath);
+    }
+    if ((resolved.isEmpty() || !QFileInfo::exists(resolved))) {
+        const QString relative = root.value("modelRelative").toString();
+        if (!relative.isEmpty()) {
+            const QString candidate = projectDir.filePath(relative);
+            if (QFileInfo::exists(candidate)) {
+                resolved = candidate;
+            }
+        }
+    }
+
+    auto applyProject = [this, &path, &root]() {
+        QString error;
+        if (!applySceneState(root, &error)) {
+            statusBar()->showMessage(error, 4000);
+            return false;
+        }
+        m_currentProjectPath = path;
+        if (m_currentDoc >= 0 && m_currentDoc < m_documents.size()) {
+            m_documents[m_currentDoc].projectPath = path;
+            m_tabs->setTabText(m_currentDoc, QFileInfo(path).fileName());
+        }
+        if (m_undoStack) {
+            m_undoStack->setClean();
+        }
+        addRecentFile(path);
+        return true;
+    };
+
+    if (!resolved.isEmpty() && QFileInfo::exists(resolved)) {
+        const QFileInfo current(m_rhiWidget ? m_rhiWidget->sourceLabel()
+                                            : QString());
+        if (m_rhiWidget && m_rhiWidget->meshCount() > 0 && current.exists() &&
+            current.absoluteFilePath() == QFileInfo(resolved).absoluteFilePath()) {
+            return applyProject();
+        }
+        if (m_loadWatcher.isRunning()) {
+            QMessageBox::information(
+                this, "Open Project",
+                "A model is currently loading. Try again when it finishes.");
+            return false;
+        }
+        m_pendingProjectState = root;
+        m_pendingProjectPath = path;
+        m_hasPendingProject = true;
+        openModel(resolved);
+        return true;
+    }
+
+    if (m_rhiWidget && m_rhiWidget->meshCount() > 0) {
+        return applyProject();
+    }
+    statusBar()->showMessage(
+        "Project references a model that could not be found", 4000);
+    return false;
+}
+
+void MainWindow::openModels(const QStringList& paths) {
+    if (paths.isEmpty()) {
+        return;
+    }
+    m_pendingOpenQueue.append(paths);
+    openNextQueuedModel();
 }
 
 void MainWindow::onToggleLocalSync(bool enabled) {
@@ -2849,6 +3630,9 @@ void MainWindow::onLoadFinished() {
                              QString("Failed to load model:\n%1").arg(path));
         statusBar()->showMessage("Load failed", 3000);
         m_tabs->setTabText(target, "Untitled");
+        m_hasPendingProject = false;
+        m_pendingProjectState = QJsonObject();
+        m_pendingProjectPath.clear();
         if (!m_pendingOpenQueue.isEmpty()) {
             QTimer::singleShot(0, this, &MainWindow::openNextQueuedModel);
         }
@@ -2857,6 +3641,7 @@ void MainWindow::onLoadFinished() {
 
     Document& doc = m_documents[target];
     doc.filePath = path;
+    doc.projectPath.clear();
     doc.paramsSource.clear();
     doc.params.clear();
     doc.committed.clear();
@@ -2869,6 +3654,29 @@ void MainWindow::onLoadFinished() {
     m_tabs->setCurrentIndex(target);
     activateDocument(target);
     addRecentFile(path);
+
+    if (m_hasPendingProject) {
+        const QJsonObject state = m_pendingProjectState;
+        const QString projectPath = m_pendingProjectPath;
+        QString error;
+        const bool applied = applySceneState(state, &error);
+        Document& loaded = m_documents[target];
+        loaded.projectPath = applied ? projectPath : QString();
+        if (applied && m_currentDoc == target) {
+            m_currentProjectPath = projectPath;
+            m_tabs->setTabText(target, QFileInfo(projectPath).fileName());
+            if (m_undoStack) {
+                m_undoStack->setClean();
+            }
+            addRecentFile(projectPath);
+            statusBar()->showMessage("Project opened: " + projectPath, 3000);
+        } else if (!applied) {
+            statusBar()->showMessage(error, 4000);
+        }
+        m_hasPendingProject = false;
+        m_pendingProjectState = QJsonObject();
+        m_pendingProjectPath.clear();
+    }
 
     statusBar()->showMessage(
         asset.animations.isEmpty()
@@ -2906,6 +3714,12 @@ void MainWindow::loadRecentFile(const QString& path) {
         updateRecentMenu();
         return;
     }
+    if (QFileInfo(path).suffix().compare("mvproj", Qt::CaseInsensitive) == 0) {
+        if (!openProject(path)) {
+            statusBar()->showMessage("Failed to open project: " + path, 4000);
+        }
+        return;
+    }
     openModel(path);
 }
 
@@ -2918,6 +3732,7 @@ void MainWindow::addRecentFile(const QString& path) {
 
     QSettings settings;
     settings.setValue("recentFiles", m_recentFiles);
+    settings.setValue("pinnedFiles", m_pinnedFiles);
     updateRecentMenu();
 }
 
@@ -2927,17 +3742,58 @@ void MainWindow::updateRecentMenu() {
     }
     m_recentMenu->clear();
 
-    if (m_recentFiles.isEmpty()) {
+    QStringList ordered = m_pinnedFiles;
+    for (const QString& path : m_recentFiles) {
+        if (!ordered.contains(path)) {
+            ordered.append(path);
+        }
+    }
+    if (ordered.isEmpty()) {
         QAction* emptyAction = m_recentMenu->addAction("(No recent files)");
         emptyAction->setEnabled(false);
         return;
     }
 
-    for (const QString& path : m_recentFiles) {
-        QAction* action = m_recentMenu->addAction(QFileInfo(path).fileName());
-        action->setToolTip(path);
-        connect(action, &QAction::triggered, this, [this, path]() {
+    for (const QString& path : ordered) {
+        const bool pinned = m_pinnedFiles.contains(path);
+        QMenu* entry =
+            m_recentMenu->addMenu((pinned ? "★ " : "") + QFileInfo(path).fileName());
+        entry->setToolTip(path);
+
+        QAction* openAction = entry->addAction("Open");
+        connect(openAction, &QAction::triggered, this, [this, path]() {
             loadRecentFile(path);
+        });
+        QAction* revealAction = entry->addAction("Show in Folder");
+        connect(revealAction, &QAction::triggered, this, [this, path]() {
+#ifdef Q_OS_WIN
+            QProcess::startDetached(
+                "explorer.exe",
+                {"/select,", QDir::toNativeSeparators(path)});
+#else
+            QDesktopServices::openUrl(
+                QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+#endif
+        });
+        QAction* pinAction = entry->addAction(pinned ? "Unpin" : "Pin to Top");
+        connect(pinAction, &QAction::triggered, this, [this, path, pinned]() {
+            if (pinned) {
+                m_pinnedFiles.removeAll(path);
+            } else if (!m_pinnedFiles.contains(path)) {
+                m_pinnedFiles.append(path);
+            }
+            QSettings settings;
+            settings.setValue("pinnedFiles", m_pinnedFiles);
+            updateRecentMenu();
+        });
+        QAction* removeAction = entry->addAction("Remove from List");
+        connect(removeAction, &QAction::triggered, this, [this, path]() {
+            m_recentFiles.removeAll(path);
+            m_pinnedFiles.removeAll(path);
+            QSettings settings;
+            settings.setValue("recentFiles", m_recentFiles);
+            settings.setValue("pinnedFiles", m_pinnedFiles);
+            updateRecentMenu();
         });
     }
 }
@@ -2996,9 +3852,15 @@ void MainWindow::onMaterialSettings() {
     if (dialog.exec() == QDialog::Accepted) {
         if (selected >= 0) {
             const QVector<int> selection = m_rhiWidget->selectedMeshes();
+            const QVector<MeshEditState> before =
+                captureMeshStates(selection);
+            m_updatingObjectUi = true;
             for (int index : selection) {
                 m_rhiWidget->setMeshMaterial(index, dialog.getMaterial());
             }
+            m_updatingObjectUi = false;
+            pushMeshStateCommand(before, "Update Material");
+            refreshObjectList();
             statusBar()->showMessage(
                 selection.size() > 1
                     ? QString("Material updated for %1 objects")
