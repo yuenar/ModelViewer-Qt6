@@ -15,6 +15,9 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QDir>
+#include <QDockWidget>
+#include <QSettings>
 #include <QTimer>
 #include <QDebug>
 #include <cstdio>
@@ -96,6 +99,14 @@ int main(int argc, char* argv[]) {
                                        "Collaboration session token.", "token");
   QCommandLineOption shaderOption("shader",
                                   "Compile and apply a shader source override.", "file");
+  QCommandLineOption windowSizeOption(
+      "window-size", "Initial window size (WxH) for deterministic screenshots.",
+      "size");
+  QCommandLineOption settingsDirOption(
+      "settings-dir",
+      "Use an isolated INI QSettings directory (for smoke tests).", "dir");
+  QCommandLineOption hidePanelsOption(
+      "hide-panels", "Hide docks (for deterministic screenshots).");
 
   parser.addOption(modelOption);
   parser.addOption(surfaceOption);
@@ -130,10 +141,41 @@ int main(int argc, char* argv[]) {
   parser.addOption(collabJoinOption);
   parser.addOption(collabTokenOption);
   parser.addOption(shaderOption);
+  parser.addOption(windowSizeOption);
+  parser.addOption(settingsDirOption);
+  parser.addOption(hidePanelsOption);
   parser.process(app);
+
+  // 冒烟测试使用隔离的 INI 配置，避免读取/污染用户真实偏好
+  if (parser.isSet(settingsDirOption)) {
+    const QString settingsDir = parser.value(settingsDirOption);
+    QDir().mkpath(settingsDir);
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
+  }
 
   MainWindow window;
   window.show();
+
+  if (parser.isSet(hidePanelsOption)) {
+    const QList<QDockWidget*> docks = window.findChildren<QDockWidget*>();
+    for (QDockWidget* dock : docks) {
+      dock->hide();
+    }
+  }
+
+  if (parser.isSet(windowSizeOption)) {
+    const QStringList parts = parser.value(windowSizeOption).split('x');
+    if (parts.size() == 2) {
+      bool okWidth = false;
+      bool okHeight = false;
+      const int width = parts[0].toInt(&okWidth);
+      const int height = parts[1].toInt(&okHeight);
+      if (okWidth && okHeight && width > 0 && height > 0) {
+        window.resize(width, height);
+      }
+    }
+  }
 
   const QStringList modelPaths = parser.values(modelOption);
   const bool hasModel = !modelPaths.isEmpty() ||

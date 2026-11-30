@@ -153,6 +153,12 @@ endif()
 
 add_subdirectory(src)
 
+# ── 桌面单元测试（CTest；移动端不编译）─────────────────────────────
+if(NOT ANDROID AND NOT IOS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
 # ── iOS：本轮不实现（仅保留占位，条件编译入口在 src/CMakeLists.txt）──
 if(IOS)
     message(STATUS "iOS build is not implemented in this iteration (Android only)")
