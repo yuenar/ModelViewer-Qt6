@@ -14,9 +14,14 @@
 
 #include "EnvironmentMap.h"
 
+#include <QDataStream>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHashFunctions>
 #include <QImage>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QtMath>
 #include <cmath>
 
@@ -245,6 +250,89 @@ EnvironmentMap downsampleTo(const EnvironmentMap& source, int maxWidth) {
   return result;
 }
 
+/// @brief 可分离盒式模糊（u 方向环绕，v 方向夹取），用于球面粗糙度卷积
+QVector<float> boxBlurRgba(const QVector<float>& src, int width, int height,
+                           int radius) {
+  if (radius < 1 || width <= 0 || height <= 0) {
+    return src;
+  }
+  QVector<float> tmp(src.size(), 0.0f);
+  QVector<float> dst(src.size(), 0.0f);
+  const int span = radius * 2 + 1;
+
+  // 水平：环绕
+  for (int y = 0; y < height; ++y) {
+    const float* row = src.constData() + (qint64(y) * width) * 4;
+    float* out = tmp.data() + (qint64(y) * width) * 4;
+    for (int x = 0; x < width; ++x) {
+      float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+      for (int k = -radius; k <= radius; ++k) {
+        int sx = (x + k) % width;
+        if (sx < 0) {
+          sx += width;
+        }
+        const float* texel = row + sx * 4;
+        sum[0] += texel[0];
+        sum[1] += texel[1];
+        sum[2] += texel[2];
+        sum[3] += texel[3];
+      }
+      out[x * 4 + 0] = sum[0] / span;
+      out[x * 4 + 1] = sum[1] / span;
+      out[x * 4 + 2] = sum[2] / span;
+      out[x * 4 + 3] = sum[3] / span;
+    }
+  }
+
+  // 垂直：边缘夹取
+  for (int y = 0; y < height; ++y) {
+    float* out = dst.data() + (qint64(y) * width) * 4;
+    for (int x = 0; x < width; ++x) {
+      float sum[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+      for (int k = -radius; k <= radius; ++k) {
+        const int sy = qBound(0, y + k, height - 1);
+        const float* texel =
+            tmp.constData() + (qint64(sy) * width + x) * 4;
+        sum[0] += texel[0];
+        sum[1] += texel[1];
+        sum[2] += texel[2];
+        sum[3] += texel[3];
+      }
+      out[x * 4 + 0] = sum[0] / span;
+      out[x * 4 + 1] = sum[1] / span;
+      out[x * 4 + 2] = sum[2] / span;
+      out[x * 4 + 3] = sum[3] / span;
+    }
+  }
+  return dst;
+}
+
+/// @brief 2x2 平均降采样一级
+QVector<float> halveImage(const QVector<float>& src, int width, int height,
+                          int* outWidth, int* outHeight) {
+  const int w = qMax(1, width / 2);
+  const int h = qMax(1, height / 2);
+  *outWidth = w;
+  *outHeight = h;
+  QVector<float> dst(qsizetype(w) * h * 4, 0.0f);
+  for (int y = 0; y < h; ++y) {
+    const int y0 = qMin(y * 2, height - 1);
+    const int y1 = qMin(y * 2 + 1, height - 1);
+    const float* row0 = src.constData() + (qint64(y0) * width) * 4;
+    const float* row1 = src.constData() + (qint64(y1) * width) * 4;
+    float* out = dst.data() + (qint64(y) * w) * 4;
+    for (int x = 0; x < w; ++x) {
+      const int x0 = qMin(x * 2, width - 1);
+      const int x1 = qMin(x * 2 + 1, width - 1);
+      for (int c = 0; c < 4; ++c) {
+        out[x * 4 + c] = 0.25f * (row0[x0 * 4 + c] + row0[x1 * 4 + c] +
+                                  row1[x0 * 4 + c] + row1[x1 * 4 + c]);
+      }
+    }
+  }
+  return dst;
+}
+
 }  // namespace
 
 EnvironmentMap EnvironmentMap::load(const QString& path, QString* error) {
@@ -293,4 +381,175 @@ EnvironmentMap EnvironmentMap::load(const QString& path, QString* error) {
     return EnvironmentMap();
   }
   return downsampleTo(map, EnvironmentMap::kMaxWidth);
+}
+
+EnvironmentIbl EnvironmentMap::computeIbl(int baseWidth, int mipLevels) const {
+  EnvironmentIbl ibl;
+  if (!isValid() || baseWidth <= 0 || mipLevels <= 0) {
+    return ibl;
+  }
+
+  const EnvironmentMap base =
+      (width > baseWidth) ? downsampleTo(*this, baseWidth) : *this;
+  ibl.width = base.width;
+  ibl.height = base.height;
+  ibl.levels.append(base.rgba);
+
+  int w = base.width;
+  int h = base.height;
+  QVector<float> current = base.rgba;
+
+  // 逐级“球面模糊 + 降采样”：半径相对当前宽度，累积后等效于粗糙度递增
+  for (int l = 1; l < mipLevels && (w > 1 || h > 1); ++l) {
+    const int radius = qMax(1, w / 64);
+    const QVector<float> blurred = boxBlurRgba(current, w, h, radius);
+    int nextWidth = w;
+    int nextHeight = h;
+    QVector<float> next =
+        halveImage(blurred, w, h, &nextWidth, &nextHeight);
+    ibl.levels.append(next);
+    current = next;
+    w = nextWidth;
+    h = nextHeight;
+  }
+  return ibl;
+}
+
+namespace {
+
+/// @brief IBL 缓存目录（不存在则创建）
+QString iblCacheDir() {
+  QString base =
+      QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+  if (base.isEmpty()) {
+    base = QDir::tempPath() + QStringLiteral("/ModelViewer");
+  }
+  const QString dir = base + QStringLiteral("/ibl");
+  QDir().mkpath(dir);
+  return dir;
+}
+
+quint64 iblCacheKey(const EnvironmentMap& map, int baseWidth, int mipLevels) {
+  size_t hash = qHashBits(map.rgba.constData(),
+                          size_t(map.rgba.size() * sizeof(float)),
+                          0x9e3779b1U);
+  hash ^= size_t(map.width) * 73856093U;
+  hash ^= size_t(map.height) * 19349663U;
+  hash ^= size_t(baseWidth) * 83492791U;
+  hash ^= size_t(mipLevels) * 2654435761U;
+  return quint64(hash) ? quint64(hash) : quint64(1);
+}
+
+bool readIblCache(const QString& path, int expectWidth, int expectHeight,
+                  EnvironmentIbl* out) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) {
+    return false;
+  }
+  QDataStream stream(&file);
+  stream.setVersion(QDataStream::Qt_6_0);
+  quint32 magic = 0;
+  quint32 version = 0;
+  qint32 width = 0;
+  qint32 height = 0;
+  qint32 levelCount = 0;
+  stream >> magic >> version >> width >> height >> levelCount;
+  if (stream.status() != QDataStream::Ok || magic != 0x4D564942U ||
+      version != 1 || width != expectWidth || height != expectHeight ||
+      levelCount <= 0 || levelCount > 16) {
+    return false;
+  }
+
+  EnvironmentIbl ibl;
+  ibl.width = width;
+  ibl.height = height;
+  int w = width;
+  int h = height;
+  for (int l = 0; l < levelCount; ++l) {
+    qint32 lw = 0;
+    qint32 lh = 0;
+    stream >> lw >> lh;
+    const qsizetype count = qsizetype(lw) * lh * 4;
+    if (stream.status() != QDataStream::Ok || lw != w || lh != h ||
+        count <= 0) {
+      return false;
+    }
+    QVector<float> level(count, 0.0f);
+    const int bytes = int(count * sizeof(float));
+    if (stream.readRawData(reinterpret_cast<char*>(level.data()), bytes) !=
+        bytes) {
+      return false;
+    }
+    ibl.levels.append(level);
+    w = qMax(1, w / 2);
+    h = qMax(1, h / 2);
+  }
+
+  if (!ibl.isValid()) {
+    return false;
+  }
+  *out = ibl;
+  return true;
+}
+
+void writeIblCache(const QString& path, const EnvironmentIbl& ibl) {
+  QSaveFile file(path);
+  if (!file.open(QIODevice::WriteOnly)) {
+    return;
+  }
+  QDataStream stream(&file);
+  stream.setVersion(QDataStream::Qt_6_0);
+  stream << quint32(0x4D564942U) << quint32(1) << qint32(ibl.width)
+         << qint32(ibl.height) << qint32(int(ibl.levels.size()));
+  for (int l = 0; l < int(ibl.levels.size()); ++l) {
+    const QVector<float>& level = ibl.levels[l];
+    // 写入时按级别递推尺寸（读取端据此校验）
+    const int lw = qMax(1, ibl.width >> l);
+    const int lh = qMax(1, ibl.height >> l);
+    stream << qint32(lw) << qint32(lh);
+    stream.writeRawData(reinterpret_cast<const char*>(level.constData()),
+                        int(level.size() * sizeof(float)));
+  }
+  file.commit();
+}
+
+}  // namespace
+
+EnvironmentIbl EnvironmentMap::loadOrComputeIbl(const QString& sourcePath,
+                                                const EnvironmentMap& map,
+                                                QString* error) {
+  (void)sourcePath;   // 缓存键使用像素内容哈希，源路径仅用于诊断
+  constexpr int kBaseWidth = 512;
+  constexpr int kMipLevels = 6;
+
+  EnvironmentIbl ibl;
+  if (!map.isValid()) {
+    if (error) *error = "环境贴图为空";
+    return ibl;
+  }
+
+  const quint64 key = iblCacheKey(map, kBaseWidth, kMipLevels);
+  const QString file =
+      iblCacheDir() +
+      QStringLiteral("/ibl_%1_%2x%3_%4_%5.bin")
+          .arg(key, 16, 16, QLatin1Char('0'))
+          .arg(map.width)
+          .arg(map.height)
+          .arg(kBaseWidth)
+          .arg(kMipLevels);
+  if (readIblCache(file, qMin(map.width, kBaseWidth),
+                   qMax(1, int(qRound(double(map.height) *
+                                      qMin(map.width, kBaseWidth) /
+                                      double(map.width)))),
+                   &ibl)) {
+    return ibl;
+  }
+
+  ibl = map.computeIbl(kBaseWidth, kMipLevels);
+  if (!ibl.isValid()) {
+    if (error) *error = "IBL 卷积失败";
+    return EnvironmentIbl();
+  }
+  writeIblCache(file, ibl);
+  return ibl;
 }

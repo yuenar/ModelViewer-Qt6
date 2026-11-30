@@ -25,6 +25,7 @@
 #include "../math/Camera.h"
 #include "../core/Material.h"
 #include "../core/Light.h"
+#include "../core/IblData.h"
 #include "../core/Animation.h"
 #include "../renderer/RhiMesh.h"
 
@@ -257,6 +258,7 @@ class RhiWidget : public QRhiWidget {
 
   // ── 环境贴图（HDRI）状态 ─────────────────────────────────
   QVector<float> m_envPixels;
+  EnvironmentIbl m_envIbl;
   int m_envWidth = 0;
   int m_envHeight = 0;
   float m_envIntensity = 1.0f;

@@ -184,6 +184,7 @@ void RhiWidget::initialize(QRhiCommandBuffer* cb) {
         if (m_hasEnvironment) {
             m_renderer->setEnvironmentMap(m_envPixels, m_envWidth, m_envHeight,
                                           m_envSource);
+            m_renderer->setEnvironmentIbl(m_envIbl);
         }
     } else {
         m_renderer->setRenderTarget(renderTarget());
@@ -573,6 +574,7 @@ bool RhiWidget::loadEnvironment(const QString& path, QString* error) {
         return false;
     }
     m_envPixels = map.rgba;
+    m_envIbl = EnvironmentMap::loadOrComputeIbl(path, map);
     m_envWidth = map.width;
     m_envHeight = map.height;
     m_envSource = path;
@@ -580,6 +582,7 @@ bool RhiWidget::loadEnvironment(const QString& path, QString* error) {
     if (m_renderer) {
         m_renderer->setEnvironmentMap(m_envPixels, m_envWidth, m_envHeight,
                                       m_envSource);
+        m_renderer->setEnvironmentIbl(m_envIbl);
         m_renderer->setEnvironmentIntensity(m_envIntensity);
         m_renderer->setEnvironmentRotation(
             qDegreesToRadians(m_envRotationDeg));
@@ -591,6 +594,7 @@ bool RhiWidget::loadEnvironment(const QString& path, QString* error) {
 void RhiWidget::clearEnvironment() {
     m_envPixels.clear();
     m_envPixels.squeeze();
+    m_envIbl = EnvironmentIbl();
     m_envWidth = 0;
     m_envHeight = 0;
     m_envSource.clear();

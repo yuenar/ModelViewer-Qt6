@@ -29,6 +29,7 @@
 #include "../math/Frustum.h"
 #include "../core/Material.h"
 #include "../core/Light.h"
+#include "../core/IblData.h"
 #include "../core/CpuMesh.h"
 #include "BufferPool.h"
 
@@ -224,6 +225,11 @@ class RhiRenderer {
   /// 粗糙度反射通过 mip 级别近似预过滤。传空数据等价于清除环境。
   void setEnvironmentMap(const QVector<float>& rgba, int width, int height,
                          const QString& source);
+  /// @brief 设置预卷积的 IBL 层级（漫反射辐照度 + 粗糙度 mip）
+  ///
+  /// 由 EnvironmentMap::loadOrComputeIbl 生成（带磁盘缓存）。未设置时
+  /// PBR 的环境项退回 1x1 黑色占位。
+  void setEnvironmentIbl(const EnvironmentIbl& ibl);
   void clearEnvironmentMap();
   bool hasEnvironmentMap() const { return m_envEnabled; }
   QString environmentSource() const { return m_envSource; }
@@ -340,6 +346,10 @@ class RhiRenderer {
   void createEnvironmentTexture();
   void destroyEnvironmentTexture();
   void uploadEnvironmentTexture(QRhiResourceUpdateBatch* batch);
+  /// @brief 预卷积 IBL 纹理（作为 PBR 环境项来源）
+  void createEnvironmentIblTexture();
+  void destroyEnvironmentIblTexture();
+  void uploadEnvironmentIblTexture(QRhiResourceUpdateBatch* batch);
 
   /// @brief 创建/重建离屏场景渲染目标（尺寸变化时）
   void ensureSceneTarget(const QSize& size);
@@ -488,16 +498,21 @@ class RhiRenderer {
   // ── 环境贴图（等距柱状，线性浮点）────────────────────────
   QRhiTexture* m_envTexture = nullptr;          ///< 当前 HDRI 纹理
   QRhiTexture* m_envFallbackTexture = nullptr;  ///< 未加载时的 1x1 黑色占位
+  QRhiTexture* m_iblTexture = nullptr;          ///< 预卷积 IBL（带粗糙度 mip）
   QRhiSampler* m_envSampler = nullptr;
   QRhiBuffer* m_envUBO = nullptr;
   QVector<float> m_envPixels;                   ///< 待上传的线性像素
+  EnvironmentIbl m_ibl;                         ///< 待上传的 IBL 层级
   int m_envWidth = 0;
   int m_envHeight = 0;
   int m_envMipLevels = 1;
+  int m_iblMipLevels = 0;
   bool m_envEnabled = false;
   bool m_envDirty = false;
   bool m_envUploadPending = false;
-  bool m_envHdr = true;                         ///< 纹理是否为 RGBA16F
+  bool m_iblUploadPending = false;
+  bool m_envHdr = true;                         ///< 环境纹理是否为 RGBA16F
+  bool m_iblHdr = true;                         ///< IBL 纹理是否为 RGBA16F
   float m_envIntensity = 1.0f;
   float m_envRotation = 0.0f;
   QString m_envSource;

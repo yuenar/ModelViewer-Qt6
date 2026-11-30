@@ -153,12 +153,12 @@ void main() {
 
     vec3 Lo = (kD * baseColor / PI + specularTerm) * radiance * NdotL;
 
-    // 简易 IBL：环境漫反射 + 环境镜面反射
+    // 预卷积 IBL：漫反射取最粗一级（球面模糊后的平均辐射）并乘 π 得到辐照度，
+    // 镜面按 sqrt(roughness) 选取对应粗糙度的 mip
     vec3 irradiance;
     vec3 reflection;
     if (envEnabled > 0.5) {
-        // 漫反射用最粗糙的 mip 近似辐照度，反射按粗糙度取样预过滤 mip
-        irradiance = hdrEnvironment(N, envMaxMip);
+        irradiance = hdrEnvironment(N, envMaxMip) * PI;
         reflection = hdrEnvironment(reflect(-V, N), sqrt(rough) * envMaxMip);
     } else {
         irradiance = environmentColor(N);

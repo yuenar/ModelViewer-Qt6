@@ -174,6 +174,8 @@ class MainWindow : public QMainWindow {
   void setupUI();
   void setupMenus();
   void setupObjectDock();
+  void saveEnvironmentSettings();
+  void restoreEnvironmentSettings();
   int createDocument(const QString& label = "Untitled");
   void activateDocument(int index);
   void closeDocument(int index);

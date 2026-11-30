@@ -158,6 +158,7 @@ void RhiRenderer::releaseResources() {
     destroySkyboxGeometry();
     destroyShadowResources();
     destroyEnvironmentTexture();
+    destroyEnvironmentIblTexture();
     delete m_envFallbackTexture;
     delete m_envSampler;
     m_envFallbackTexture = nullptr;
@@ -546,13 +547,23 @@ void RhiRenderer::setEnvironmentMap(const QVector<float>& rgba, int width,
     m_envDirty = true;
 }
 
+void RhiRenderer::setEnvironmentIbl(const EnvironmentIbl& ibl) {
+    m_ibl = ibl;
+    if (!m_ibl.isValid()) {
+        m_ibl = EnvironmentIbl();
+        return;
+    }
+    m_envDirty = true;
+}
+
 void RhiRenderer::clearEnvironmentMap() {
     m_envPixels.clear();
     m_envPixels.squeeze();
+    m_ibl = EnvironmentIbl();
     m_envWidth = 0;
     m_envHeight = 0;
     m_envSource.clear();
-    if (!m_envEnabled && !m_envTexture) {
+    if (!m_envEnabled && !m_envTexture && !m_iblTexture) {
         return;
     }
     m_envEnabled = false;
@@ -601,6 +612,67 @@ void RhiRenderer::destroyEnvironmentTexture() {
     m_envTexture = nullptr;
     m_envMipLevels = 1;
     m_envUploadPending = false;
+}
+
+void RhiRenderer::createEnvironmentIblTexture() {
+    destroyEnvironmentIblTexture();
+    if (!m_rhi || !m_ibl.isValid()) {
+        return;
+    }
+
+    const QSize size(m_ibl.width, m_ibl.height);
+    const int levels = int(m_ibl.mipLevels());
+    QRhiTexture::Flags flags;
+    if (levels > 1) {
+        flags |= QRhiTexture::MipMapped;
+    }
+
+    m_envHdr = true;
+    m_iblTexture = m_rhi->newTexture(QRhiTexture::RGBA16F, size, levels, flags);
+    bool ok = m_iblTexture->create();
+    if (!ok) {
+        delete m_iblTexture;
+        m_iblHdr = false;
+        m_iblTexture = m_rhi->newTexture(QRhiTexture::RGBA8, size, levels,
+                                         flags);
+        ok = m_iblTexture->create();
+    }
+    if (!ok) {
+        qWarning() << "Failed to create IBL texture" << size;
+        delete m_iblTexture;
+        m_iblTexture = nullptr;
+        return;
+    }
+
+    m_iblMipLevels = levels;
+    m_iblUploadPending = true;
+}
+
+void RhiRenderer::destroyEnvironmentIblTexture() {
+    delete m_iblTexture;
+    m_iblTexture = nullptr;
+    m_iblMipLevels = 0;
+    m_iblUploadPending = false;
+}
+
+void RhiRenderer::uploadEnvironmentIblTexture(
+    QRhiResourceUpdateBatch* batch) {
+    if (!m_iblUploadPending || !m_iblTexture || !batch) {
+        return;
+    }
+    QVector<QRhiTextureUploadEntry> entries;
+    entries.reserve(m_ibl.levels.size());
+    for (int l = 0; l < int(m_ibl.levels.size()); ++l) {
+        const QByteArray bytes = m_iblHdr
+                                     ? encodeRgba16f(m_ibl.levels[l])
+                                     : encodeRgba8(m_ibl.levels[l]);
+        entries.append(QRhiTextureUploadEntry(
+            0, l, QRhiTextureSubresourceUploadDescription(bytes)));
+    }
+    QRhiTextureUploadDescription desc;
+    desc.setEntries(entries.cbegin(), entries.cend());
+    batch->uploadTexture(m_iblTexture, desc);
+    m_iblUploadPending = false;
 }
 
 void RhiRenderer::uploadEnvironmentTexture(QRhiResourceUpdateBatch* batch) {
@@ -760,7 +832,7 @@ QRhiShaderResourceBindings* RhiRenderer::createTexturedSrb(TexturedSrbKind kind,
         6, QRhiShaderResourceBinding::FragmentStage, metalRoughTex, sampler));
     bindings.append(QRhiShaderResourceBinding::sampledTexture(
         7, QRhiShaderResourceBinding::FragmentStage,
-        m_envTexture ? m_envTexture : m_envFallbackTexture, m_envSampler));
+        m_iblTexture ? m_iblTexture : m_envFallbackTexture, m_envSampler));
     bindings.append(QRhiShaderResourceBinding::uniformBuffer(
         8, QRhiShaderResourceBinding::FragmentStage, m_envUBO, 0,
         sizeof(EnvironmentUBOData)));
@@ -1173,7 +1245,7 @@ void RhiRenderer::buildAllPipelines() {
                 m_defaultMetalRoughTexture, m_diffuseSampler),
             QRhiShaderResourceBinding::sampledTexture(
                 7, QRhiShaderResourceBinding::FragmentStage,
-                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_iblTexture ? m_iblTexture : m_envFallbackTexture,
                 m_envSampler),
             QRhiShaderResourceBinding::uniformBuffer(
                 8, QRhiShaderResourceBinding::FragmentStage,
@@ -1259,7 +1331,7 @@ void RhiRenderer::buildAllPipelines() {
                 m_defaultMetalRoughTexture, m_diffuseSampler),
             QRhiShaderResourceBinding::sampledTexture(
                 7, QRhiShaderResourceBinding::FragmentStage,
-                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_iblTexture ? m_iblTexture : m_envFallbackTexture,
                 m_envSampler),
             QRhiShaderResourceBinding::uniformBuffer(
                 8, QRhiShaderResourceBinding::FragmentStage,
@@ -1299,7 +1371,7 @@ void RhiRenderer::buildAllPipelines() {
                 m_defaultMetalRoughTexture, m_diffuseSampler),
             QRhiShaderResourceBinding::sampledTexture(
                 7, QRhiShaderResourceBinding::FragmentStage,
-                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_iblTexture ? m_iblTexture : m_envFallbackTexture,
                 m_envSampler),
             QRhiShaderResourceBinding::uniformBuffer(
                 8, QRhiShaderResourceBinding::FragmentStage,
@@ -1407,7 +1479,7 @@ void RhiRenderer::buildAllPipelines() {
                 m_defaultMetalRoughTexture, m_diffuseSampler),
             QRhiShaderResourceBinding::sampledTexture(
                 7, QRhiShaderResourceBinding::FragmentStage,
-                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_iblTexture ? m_iblTexture : m_envFallbackTexture,
                 m_envSampler),
             QRhiShaderResourceBinding::uniformBuffer(
                 8, QRhiShaderResourceBinding::FragmentStage,
@@ -1495,7 +1567,7 @@ void RhiRenderer::buildAllPipelines() {
                 m_defaultMetalRoughTexture, m_diffuseSampler),
             QRhiShaderResourceBinding::sampledTexture(
                 7, QRhiShaderResourceBinding::FragmentStage,
-                m_envTexture ? m_envTexture : m_envFallbackTexture,
+                m_iblTexture ? m_iblTexture : m_envFallbackTexture,
                 m_envSampler),
             QRhiShaderResourceBinding::uniformBuffer(
                 8, QRhiShaderResourceBinding::FragmentStage,
@@ -2320,8 +2392,10 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         destroyPipelines();
         if (m_envEnabled) {
             createEnvironmentTexture();
+            createEnvironmentIblTexture();
         } else {
             destroyEnvironmentTexture();
+            destroyEnvironmentIblTexture();
         }
         buildAllPipelines();
         buildTextureSrbVariants();
@@ -2626,13 +2700,14 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
     }
 
     uploadEnvironmentTexture(updates);
+    uploadEnvironmentIblTexture(updates);
 
     EnvironmentUBOData envData{};
     envData.intensity = m_envEnabled ? m_envIntensity : 1.0f;
     envData.rotation = m_envRotation;
     envData.enabled = m_envEnabled ? 1.0f : 0.0f;
-    envData.maxMip = (m_envEnabled && m_envMipLevels > 1)
-                         ? float(m_envMipLevels - 1)
+    envData.maxMip = (m_envEnabled && m_iblMipLevels > 1)
+                         ? float(m_iblMipLevels - 1)
                          : 0.0f;
     updates->updateDynamicBuffer(m_envUBO, 0, sizeof(envData), &envData);
 

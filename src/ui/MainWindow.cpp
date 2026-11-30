@@ -171,6 +171,7 @@ MainWindow::MainWindow(QWidget* parent)
     setupUI();
     setupMenus();
     setupObjectDock();
+    restoreEnvironmentSettings();
 
     connect(&m_loadWatcher, &QFutureWatcher<ModelAsset>::finished,
             this, &MainWindow::onLoadFinished);
@@ -697,11 +698,13 @@ void MainWindow::setupMenus() {
             QString("Environment loaded: %1")
                 .arg(QFileInfo(path).fileName()),
             2000);
+        saveEnvironmentSettings();
     });
     QAction* clearEnvAction = envMenu->addAction("&Clear Environment");
     connect(clearEnvAction, &QAction::triggered, this, [this]() {
         m_rhiWidget->clearEnvironment();
         statusBar()->showMessage("Environment cleared", 2000);
+        saveEnvironmentSettings();
     });
     envMenu->addSeparator();
     QAction* envIntensityAction = envMenu->addAction("&Intensity...");
@@ -712,6 +715,7 @@ void MainWindow::setupMenus() {
             m_rhiWidget->environmentIntensity(), 0.0, 16.0, 2, &ok);
         if (ok) {
             m_rhiWidget->setEnvironmentIntensity(float(value));
+            saveEnvironmentSettings();
             statusBar()->showMessage(
                 QString("Environment intensity: %1").arg(value, 0, 'f', 2), 2000);
         }
@@ -724,6 +728,7 @@ void MainWindow::setupMenus() {
             m_rhiWidget->environmentRotationDegrees(), -360.0, 360.0, 1, &ok);
         if (ok) {
             m_rhiWidget->setEnvironmentRotationDegrees(float(value));
+            saveEnvironmentSettings();
             statusBar()->showMessage(
                 QString("Environment rotation: %1 deg").arg(value, 0, 'f', 1),
                 2000);
@@ -1593,6 +1598,7 @@ bool MainWindow::applySceneState(const QJsonObject& root, QString* errorMessage)
         m_rhiWidget->setEnvironmentRotationDegrees(float(
             environment.value("rotation")
                 .toDouble(m_rhiWidget->environmentRotationDegrees())));
+        saveEnvironmentSettings();
     }
 
     const QJsonObject cameraObject = root.value("camera").toObject();
@@ -2333,6 +2339,36 @@ void MainWindow::onLightSettings() {
     LightDialog dialog(m_rhiWidget->getLight(), this);
     if (dialog.exec() == QDialog::Accepted) {
         m_rhiWidget->setLight(dialog.getLight());
+    }
+}
+
+void MainWindow::saveEnvironmentSettings() {
+    QSettings settings;
+    if (m_rhiWidget) {
+        settings.setValue("environment/source",
+                          m_rhiWidget->environmentSource());
+        settings.setValue("environment/intensity",
+                          double(m_rhiWidget->environmentIntensity()));
+        settings.setValue(
+            "environment/rotation",
+            double(m_rhiWidget->environmentRotationDegrees()));
+    } else {
+        settings.remove("environment/source");
+    }
+}
+
+void MainWindow::restoreEnvironmentSettings() {
+    if (!m_rhiWidget) {
+        return;
+    }
+    QSettings settings;
+    m_rhiWidget->setEnvironmentIntensity(
+        settings.value("environment/intensity", 1.0).toFloat());
+    m_rhiWidget->setEnvironmentRotationDegrees(
+        settings.value("environment/rotation", 0.0).toFloat());
+    const QString source = settings.value("environment/source").toString();
+    if (!source.isEmpty() && QFileInfo::exists(source)) {
+        m_rhiWidget->loadEnvironment(source);
     }
 }
 
