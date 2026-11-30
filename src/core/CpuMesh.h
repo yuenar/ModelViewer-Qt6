@@ -90,6 +90,16 @@ struct CpuMesh {
   /// @brief 漫反射贴图（来自模型材质，可为空）
   QImage diffuseTexture;
 
+  // ── 透明度（来自材质，见 Material::alphaMode）─────────────
+  /// @brief 不透明度（1 完全不透明）
+  float opacity = 1.0f;
+
+  /// @brief alpha 模式：0 不透明 / 1 遮罩 / 2 混合
+  int alphaMode = 0;
+
+  /// @brief 遮罩模式的丢弃阈值
+  float alphaCutoff = 0.5f;
+
   // ── 动画节点链（用于按节点动画重新计算世界变换）─────────────
   /// @brief 网格所属节点名称
   QString nodeName;

@@ -81,7 +81,36 @@ void MaterialDialog::setupUI() {
     
     gridLayout->addWidget(roughnessLabel, 5, 0);
     gridLayout->addWidget(m_roughnessSpin, 5, 1);
-    
+
+    // Opacity（透明度）
+    auto* opacityLabel = new QLabel("Opacity:", this);
+    m_opacitySpin = new QDoubleSpinBox(this);
+    m_opacitySpin->setRange(0.0, 1.0);
+    m_opacitySpin->setSingleStep(0.05);
+    m_opacitySpin->setValue(m_material.opacity);
+
+    gridLayout->addWidget(opacityLabel, 6, 0);
+    gridLayout->addWidget(m_opacitySpin, 6, 1);
+
+    // Alpha mode（不透明 / 遮罩 / 混合）
+    auto* alphaModeLabel = new QLabel("Alpha Mode:", this);
+    m_alphaModeCombo = new QComboBox(this);
+    m_alphaModeCombo->addItems({"Opaque", "Mask (alpha test)", "Blend"});
+    m_alphaModeCombo->setCurrentIndex(qBound(0, m_material.alphaMode, 2));
+
+    gridLayout->addWidget(alphaModeLabel, 7, 0);
+    gridLayout->addWidget(m_alphaModeCombo, 7, 1);
+
+    // Alpha cutoff（遮罩阈值）
+    auto* cutoffLabel = new QLabel("Alpha Cutoff:", this);
+    m_alphaCutoffSpin = new QDoubleSpinBox(this);
+    m_alphaCutoffSpin->setRange(0.0, 1.0);
+    m_alphaCutoffSpin->setSingleStep(0.05);
+    m_alphaCutoffSpin->setValue(m_material.alphaCutoff);
+
+    gridLayout->addWidget(cutoffLabel, 8, 0);
+    gridLayout->addWidget(m_alphaCutoffSpin, 8, 1);
+
     layout->addLayout(gridLayout);
     
     // Buttons
@@ -103,6 +132,9 @@ Material MaterialDialog::getMaterial() const {
     mat.shininess = m_shininessSpin->value();
     mat.metallic = m_metallicSpin->value();
     mat.roughness = m_roughnessSpin->value();
+    mat.opacity = float(m_opacitySpin->value());
+    mat.alphaMode = m_alphaModeCombo->currentIndex();
+    mat.alphaCutoff = float(m_alphaCutoffSpin->value());
     return mat;
 }
 

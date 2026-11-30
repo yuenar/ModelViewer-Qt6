@@ -10,6 +10,8 @@ debug/
 release/
 /ModelViewer_resource.rc
 build/
+# 本地开发辅助（构建脚本、会话记忆、临时截图），不入库
+.workbuddy/
 /ModelViewer.qtvscr
 /Makefile
 /Makefile.Debug

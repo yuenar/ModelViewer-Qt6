@@ -19,6 +19,10 @@ layout(std140, binding = 1) uniform MaterialUBO {
     vec3  ambient;   float shininess;
     vec3  diffuse;   float metallic;
     vec3  specular;  float roughness;
+    float opacity;      // 不透明度（1 完全不透明）
+    float alphaMode;    // 0 不透明 / 1 遮罩 / 2 混合
+    float alphaCutoff;  // 遮罩丢弃阈值
+    float matPadding;
 };
 
 const float PI = 3.14159265359;
@@ -59,6 +63,18 @@ vec3 environmentColor(vec3 dir) {
     return color + vec3(1.0, 0.9, 0.7) * sun;
 }
 
+/// 取贴图颜色并按材质的 alpha 模式处理透明度
+/// @return rgb 为贴图颜色，a 为最终不透明度（不透明/遮罩模式恒为 1）
+vec4 resolveTexel(vec2 uv, float opacity, float alphaMode, float alphaCutoff) {
+    vec4 texel = texture(diffuseMap, uv);
+    float alpha = texel.a * opacity;
+    if (alphaMode > 0.5 && alphaMode < 1.5 && alpha < alphaCutoff) {
+        discard;   // 遮罩模式：低于阈值直接丢弃片元
+    }
+    float outAlpha = (alphaMode > 1.5) ? alpha : 1.0;
+    return vec4(texel.rgb, outAlpha);
+}
+
 void main() {
     vec3 N = normalize(fragNormal);
     vec3 V = normalize(viewPos - fragPos);
@@ -68,7 +84,8 @@ void main() {
     float rough = clamp(roughness, 0.05, 1.0);
     float metal = clamp(metallic, 0.0, 1.0);
 
-    vec3 baseColor = diffuse * texture(diffuseMap, vTexCoord).rgb;
+    vec4 texel = resolveTexel(vTexCoord, opacity, alphaMode, alphaCutoff);
+    vec3 baseColor = diffuse * texel.rgb;
     vec3 F0 = mix(vec3(0.04), baseColor, metal);
 
     float NDF = DistributionGGX(N, H, rough);
@@ -99,5 +116,5 @@ void main() {
     vec3 color = ambientTerm + Lo;
     color *= 2.0;
     color = color / (color + vec3(1.0));
-    outColor = vec4(color, 1.0);
+    outColor = vec4(color, texel.a);
 }

@@ -67,6 +67,11 @@ int main(int argc, char* argv[]) {
   QCommandLineOption msaaOption("msaa", "MSAA sample count (1/2/4/8).", "samples", "1");
   QCommandLineOption fxaaOption("fxaa", "Enable FXAA post-processing.");
   QCommandLineOption aoOption("ao", "Enable depth AO post-processing.");
+  QCommandLineOption tonemapOption(
+      "tonemap", "Enable ACES tone mapping with sRGB output (disables MSAA).");
+  QCommandLineOption exposureOption("exposure",
+                                    "Exposure multiplier for tone mapping (default 0.45).",
+                                    "value", "0.45");
   QCommandLineOption statsOption("stats", "Print render statistics before screenshot.");
   QCommandLineOption animateOption("animate", "Play the first animation clip.");
   QCommandLineOption animTimeOption(
@@ -103,6 +108,8 @@ int main(int argc, char* argv[]) {
   parser.addOption(msaaOption);
   parser.addOption(fxaaOption);
   parser.addOption(aoOption);
+  parser.addOption(tonemapOption);
+  parser.addOption(exposureOption);
   parser.addOption(statsOption);
   parser.addOption(animateOption);
   parser.addOption(animTimeOption);
@@ -159,6 +166,16 @@ int main(int argc, char* argv[]) {
   }
   if (parser.isSet(aoOption)) {
     window.setAoEnabled(true);
+  }
+  if (parser.isSet(tonemapOption)) {
+    window.setToneMappingEnabled(true);
+  }
+  if (parser.isSet(exposureOption)) {
+    bool ok = false;
+    const float exposure = parser.value(exposureOption).toFloat(&ok);
+    if (ok && exposure > 0.0f) {
+      window.setExposure(exposure);
+    }
   }
   if (parser.isSet(collabHostOption)) {
     bool ok = false;

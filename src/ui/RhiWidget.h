@@ -139,6 +139,13 @@ class RhiWidget : public QRhiWidget {
   bool isFxaaEnabled() const { return m_fxaaEnabled; }
   bool isAoEnabled() const { return m_aoEnabled; }
 
+  /// @brief 色调映射（ACES + sRGB 编码），开启后走离屏路径，与 MSAA 互斥
+  void setToneMapping(bool enabled);
+  bool isToneMappingEnabled() const { return m_tonemapEnabled; }
+  /// @brief 曝光倍率（仅色调映射路径生效）
+  void setExposure(float exposure);
+  float exposure() const { return m_exposure; }
+
   // ── 动画（节点关键帧）────────────────────────────────────
   void setAnimationClips(const QVector<AnimationClip>& clips);
   int animationCount() const { return m_animationClips.size(); }
@@ -229,6 +236,8 @@ class RhiWidget : public QRhiWidget {
   bool m_lodEnabled = true;
   bool m_fxaaEnabled = false;
   bool m_aoEnabled = false;
+  bool m_tonemapEnabled = false;
+  float m_exposure = 0.45f;
   ToolMode m_toolMode = ToolMode::Rotate;
   QVector3D m_bgTopColor{0.2f, 0.2f, 0.3f};
   QVector3D m_bgBotColor{0.1f, 0.1f, 0.15f};

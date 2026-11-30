@@ -14,12 +14,24 @@ layout(std140, binding = 0) uniform PostUBO {
     float fxaaEnabled;
     float aoEnabled;
     float exposure;
-    float padding0;
+    float tonemapEnabled;  // > 0.5: ACES 色调映射 + sRGB 编码
     float padding1;
 };
 
 layout(binding = 1) uniform sampler2D sceneColor;
 layout(binding = 2) uniform sampler2D sceneDepth;
+
+/// ACES 电影级色调映射近似（Narkowicz 拟合）
+///
+/// 作用：把线性 HDR 值压回 [0,1]，高光平滑滚降而不硬切白。
+vec3 acesFilm(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
 
 float luma(vec3 color) {
     return dot(color, vec3(0.299, 0.587, 0.114));
@@ -108,10 +120,17 @@ void main() {
     float ao = applyAo(uv);
     color *= ao;
 
+    color *= exposure;
+
     if (fxaaEnabled > 0.5) {
         color = applyFxaa(uv, color);
     }
 
-    color *= exposure;
+    if (tonemapEnabled > 0.5) {
+        // 线性 → 色调映射 → sRGB 编码，形成完整的显示输出链
+        color = acesFilm(max(color, vec3(0.0)));
+        color = pow(color, vec3(1.0 / 2.2));
+    }
+
     outColor = vec4(color, 1.0);
 }

@@ -23,6 +23,8 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
@@ -39,6 +41,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -171,6 +174,9 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(&m_loadWatcher, &QFutureWatcher<ModelAsset>::finished,
             this, &MainWindow::onLoadFinished);
+
+    // 支持从资源管理器拖放模型文件到窗口
+    setAcceptDrops(true);
 
     setRenderMode(0);
     statusBar()->showMessage("Ready");
@@ -532,6 +538,30 @@ void MainWindow::setupMenus() {
     m_actionAo = postMenu->addAction("Depth &AO (SSAO)");
     m_actionAo->setCheckable(true);
     connect(m_actionAo, &QAction::toggled, this, &MainWindow::setAoEnabled);
+
+    postMenu->addSeparator();
+    m_actionTonemap = postMenu->addAction("&Tone Mapping (ACES)");
+    m_actionTonemap->setCheckable(true);
+    m_actionTonemap->setStatusTip(
+        "ACES tone mapping with linear-to-sRGB output (disables MSAA)");
+    connect(m_actionTonemap, &QAction::toggled, this,
+            &MainWindow::setToneMappingEnabled);
+
+    QAction* exposureAction = postMenu->addAction("Tone Mapping E&xposure...");
+    exposureAction->setStatusTip("Adjust the exposure used by tone mapping");
+    connect(exposureAction, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const double value = QInputDialog::getDouble(
+            this, "Tone Mapping Exposure", "Exposure multiplier:",
+            m_rhiWidget->exposure(), 0.05, 8.0, 2, &ok);
+        if (!ok) {
+            return;
+        }
+        setExposure(float(value));
+        if (!isToneMappingEnabled()) {
+            setToneMappingEnabled(true);
+        }
+    });
 
     viewMenu->addSeparator();
 
@@ -1264,6 +1294,33 @@ void MainWindow::setAoEnabled(bool enabled) {
     statusBar()->showMessage(enabled ? "Depth AO: on" : "Depth AO: off", 2000);
 }
 
+void MainWindow::setToneMappingEnabled(bool enabled) {
+    if (m_actionTonemap) {
+        const QSignalBlocker blocker(m_actionTonemap);
+        m_actionTonemap->setChecked(enabled);
+    }
+    m_rhiWidget->setToneMapping(enabled);
+
+    // 色调映射开启后会强制关闭 MSAA，这里同步一下 MSAA 菜单的显示状态
+    if (enabled && m_rhiWidget->msaaSampleCount() != 1) {
+        m_rhiWidget->setMsaaSampleCount(1);
+    }
+
+    statusBar()->showMessage(enabled ? "Tone mapping (ACES): on"
+                                     : "Tone mapping (ACES): off",
+                             2000);
+}
+
+bool MainWindow::isToneMappingEnabled() const {
+    return m_rhiWidget && m_rhiWidget->isToneMappingEnabled();
+}
+
+void MainWindow::setExposure(float exposure) {
+    if (m_rhiWidget) {
+        m_rhiWidget->setExposure(exposure);
+    }
+}
+
 QString MainWindow::renderStatsText() const {
     return m_rhiWidget ? m_rhiWidget->renderStatsText() : QString();
 }
@@ -1922,6 +1979,50 @@ void MainWindow::setToolMode(int mode) {
     statusBar()->showMessage("Tool: " + toolName(mode), 2000);
 }
 
+void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
+    if (!event->mimeData() || !event->mimeData()->hasUrls()) {
+        return;
+    }
+    for (const QUrl& url : event->mimeData()->urls()) {
+        if (url.isLocalFile()) {
+            event->acceptProposedAction();
+            return;
+        }
+    }
+}
+
+void MainWindow::dropEvent(QDropEvent* event) {
+    if (!event->mimeData() || !event->mimeData()->hasUrls()) {
+        return;
+    }
+
+    QStringList paths;
+    for (const QUrl& url : event->mimeData()->urls()) {
+        if (!url.isLocalFile()) {
+            continue;
+        }
+        const QString path = url.toLocalFile();
+        if (!paths.contains(path)) {
+            paths.append(path);
+        }
+    }
+    if (paths.isEmpty()) {
+        return;
+    }
+
+    event->acceptProposedAction();
+    // 一次拖入多个文件时按顺序排队加载：当前加载完成后自动继续下一个
+    m_pendingOpenQueue.append(paths);
+    openNextQueuedModel();
+}
+
+void MainWindow::openNextQueuedModel() {
+    if (m_loadWatcher.isRunning() || m_pendingOpenQueue.isEmpty()) {
+        return;
+    }
+    openModel(m_pendingOpenQueue.takeFirst());
+}
+
 void MainWindow::openModel(const QString& path) {
     if (path.isEmpty()) {
         return;
@@ -1973,6 +2074,9 @@ void MainWindow::onLoadFinished() {
                              QString("Failed to load model:\n%1").arg(path));
         statusBar()->showMessage("Load failed", 3000);
         m_tabs->setTabText(target, "Untitled");
+        if (!m_pendingOpenQueue.isEmpty()) {
+            QTimer::singleShot(0, this, &MainWindow::openNextQueuedModel);
+        }
         return;
     }
 
@@ -2001,6 +2105,11 @@ void MainWindow::onLoadFinished() {
         m_rhiWidget->setFocus();
     }
     emit modelLoaded();
+
+    // 继续处理拖放队列中的下一个文件
+    if (!m_pendingOpenQueue.isEmpty()) {
+        QTimer::singleShot(0, this, &MainWindow::openNextQueuedModel);
+    }
 }
 
 void MainWindow::onOpenFile() {

@@ -20,6 +20,9 @@ RhiMesh::RhiMesh(QRhi* rhi, const CpuMesh& cpu)
       m_indexCount(cpu.indices.size())
 {
     m_material.diffuse = cpu.baseColor;
+    m_material.opacity = cpu.opacity;
+    m_material.alphaMode = cpu.alphaMode;
+    m_material.alphaCutoff = cpu.alphaCutoff;
     initSkinData(cpu);
     if (m_skinned) {
         updateBoneMatrices(nullptr);

@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFont>
 #include <QHash>
+#include <QHashFunctions>
 #include <QPainter>
 #include <QtMath>
 #include <algorithm>
@@ -103,6 +104,7 @@ void RhiRenderer::initialize(QRhiCommandBuffer* cb) {
 
 void RhiRenderer::releaseResources() {
     destroyPipelines();
+    destroyTextureSlots();
     destroySceneTarget();
     destroySkyboxGeometry();
     destroyShadowResources();
@@ -205,6 +207,19 @@ QRhiGraphicsPipeline* RhiRenderer::createPipeline(const PipelineDesc& desc) {
     pipeline->setDepthOp(desc.depthOp);
     pipeline->setCullMode(desc.cull);
     pipeline->setFrontFace(desc.frontFace);
+
+    if (desc.blending) {
+        // 标准 alpha 混合：透明对象在不透明对象之后绘制，深度写入由 desc 关闭
+        QRhiGraphicsPipeline::TargetBlend blend;
+        blend.enable = true;
+        blend.srcColor = QRhiGraphicsPipeline::SrcAlpha;
+        blend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+        blend.opColor = QRhiGraphicsPipeline::Add;
+        blend.srcAlpha = QRhiGraphicsPipeline::One;
+        blend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+        blend.opAlpha = QRhiGraphicsPipeline::Add;
+        pipeline->setTargetBlends({blend});
+    }
 
     if (!pipeline->create()) {
         qWarning() << "Failed to create pipeline:" << desc.vertShader << desc.fragShader;
@@ -399,9 +414,11 @@ void RhiRenderer::createDiffuseTexture() {
         image = image.convertToFormat(QImage::Format_RGBA8888);
     }
 
+    // 回退贴图固定单级（通常就是 1x1 白图）；多级 mip 由逐对象贴图槽承担
     m_diffuseTexture = m_rhi->newTexture(QRhiTexture::RGBA8, image.size(), 1);
     m_diffuseTexture->create();
 
+    // 三线性过滤：远处贴图平滑过渡，避免高频闪烁。
     m_diffuseSampler = m_rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear,
                                          QRhiSampler::Linear, QRhiSampler::Repeat,
                                          QRhiSampler::Repeat);
@@ -423,6 +440,232 @@ void RhiRenderer::setDiffuseTexture(const QImage& image) {
     m_diffuseDirty = true;
 }
 
+// ══════════════════════════════════════════════════════════════
+//  逐对象贴图
+//  槽 0 固定为回退贴图（m_diffuseTexture，未带贴图或超出上限时使用），
+//  每个不同的贴图内容建一个槽，同内容共享，避免重复上传。
+// ══════════════════════════════════════════════════════════════
+
+quint64 RhiRenderer::imageKey(const QImage& image) {
+    if (image.isNull()) {
+        return 0;
+    }
+    const QImage rgba = (image.format() == QImage::Format_RGBA8888)
+                            ? image
+                            : image.convertToFormat(QImage::Format_RGBA8888);
+    size_t key = qHashBits(rgba.constBits(), size_t(rgba.sizeInBytes()), 0x9e3779b9U);
+    key ^= size_t(rgba.width()) * 73856093U;
+    key ^= size_t(rgba.height()) * 19349663U;
+    return quint64(key) ? quint64(key) : quint64(1);
+}
+
+QRhiShaderResourceBindings* RhiRenderer::createTexturedSrb(TexturedSrbKind kind,
+                                                           QRhiTexture* texture,
+                                                           QRhiSampler* sampler) {
+    if (!texture || !sampler || !m_rhi) {
+        return nullptr;
+    }
+
+    QVector<QRhiShaderResourceBinding> bindings;
+    bindings.append(QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+        0, QRhiShaderResourceBinding::VertexStage |
+               QRhiShaderResourceBinding::FragmentStage,
+        m_frameUBO, sizeof(FrameUBOData)));
+    bindings.append(QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+        1, QRhiShaderResourceBinding::FragmentStage, m_materialUBO,
+        sizeof(MaterialUBOData)));
+
+    if (kind == kTexturedShadowed) {
+        if (!m_shadowTexture || !m_shadowSampler) {
+            return nullptr;
+        }
+        bindings.append(QRhiShaderResourceBinding::sampledTexture(
+            2, QRhiShaderResourceBinding::FragmentStage, m_shadowTexture,
+            m_shadowSampler));
+    } else if (kind == kTexturedClipped) {
+        bindings.append(QRhiShaderResourceBinding::uniformBuffer(
+            2, QRhiShaderResourceBinding::FragmentStage, m_clipUBO));
+    }
+
+    bindings.append(QRhiShaderResourceBinding::sampledTexture(
+        3, QRhiShaderResourceBinding::FragmentStage, texture, sampler));
+    bindings.append(QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+        4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
+        sizeof(SkinUBOData)));
+
+    auto* srb = m_rhi->newShaderResourceBindings();
+    srb->setBindings(bindings.cbegin(), bindings.cend());
+    if (!srb->create()) {
+        qWarning() << "Failed to create textured SRB variant";
+        delete srb;
+        return nullptr;
+    }
+    return srb;
+}
+
+void RhiRenderer::rebuildTextureSlots(QRhiResourceUpdateBatch* batch,
+                                      const QVector<RhiMesh*>& meshes) {
+    destroyTextureSlots();
+
+    m_meshTextureSlot.fill(0, meshes.size());
+    // 槽 0 为回退占位，实际纹理是 m_diffuseTexture，不在此表内
+    m_textureSlots.append(TextureSlot{});
+
+    // 上限保护：超出后其余对象回退到默认贴图，避免 SRB 数量失控
+    constexpr int kMaxTextureSlots = 96;
+
+    for (int i = 0; i < meshes.size(); ++i) {
+        RhiMesh* mesh = meshes[i];
+        if (!mesh) {
+            continue;
+        }
+        const QImage image = mesh->cpuMesh().diffuseTexture;
+        if (image.isNull()) {
+            continue;
+        }
+
+        const quint64 key = imageKey(image);
+        int slot = m_textureSlotByKey.value(key, 0);
+        if (slot == 0) {
+            if (m_textureSlots.size() >= kMaxTextureSlots) {
+                continue;
+            }
+            const QImage rgba = (image.format() == QImage::Format_RGBA8888)
+                                    ? image
+                                    : image.convertToFormat(QImage::Format_RGBA8888);
+            TextureSlot entry;
+            int mipLevels = QRhi::mipLevelsForSize(rgba.size());
+            entry.texture = m_rhi->newTexture(QRhiTexture::RGBA8, rgba.size(),
+                                              mipLevels, QRhiTexture::MipMapped);
+            bool textureOk = entry.texture->create();
+            if (!textureOk) {
+                // 某些后端不接受多级 mip 的采样纹理，降级为单级
+                delete entry.texture;
+                mipLevels = 1;
+                entry.texture = m_rhi->newTexture(QRhiTexture::RGBA8, rgba.size(), 1);
+                textureOk = entry.texture->create();
+            }
+            entry.sampler = m_rhi->newSampler(
+                QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear,
+                QRhiSampler::Repeat, QRhiSampler::Repeat);
+
+            if (!textureOk || !entry.sampler->create()) {
+                qWarning() << "Failed to create texture slot for mesh" << i
+                           << rgba.size();
+                delete entry.sampler;
+                delete entry.texture;
+                continue;
+            }
+            if (batch) {
+                if (mipLevels > 1) {
+                    // Qt 6.11 的多级 mip 采样纹理在部分后端创建失败，
+                    // 因此这里用 QImage 逐级降采样后分层上传（仅加载时一次）。
+                    QVector<QRhiTextureUploadEntry> levels;
+                    for (int level = 0; level < mipLevels; ++level) {
+                        QImage levelImage = (level == 0)
+                                                ? rgba
+                                                : rgba.scaled(qMax(1, rgba.width() >> level),
+                                                              qMax(1, rgba.height() >> level),
+                                                              Qt::IgnoreAspectRatio,
+                                                              Qt::SmoothTransformation);
+                        levels.append(QRhiTextureUploadEntry(
+                            0, level, QRhiTextureSubresourceUploadDescription(levelImage)));
+                    }
+                    QRhiTextureUploadDescription desc;
+                    desc.setEntries(levels.cbegin(), levels.cend());
+                    batch->uploadTexture(entry.texture, desc);
+                } else {
+                    batch->uploadTexture(entry.texture, rgba);
+                }
+            }
+
+            m_textureSlots.append(entry);
+            slot = m_textureSlots.size() - 1;
+            m_textureSlotByKey.insert(key, slot);
+        }
+        m_meshTextureSlot[i] = slot;
+    }
+
+    buildTextureSrbVariants();
+
+    if (qEnvironmentVariableIsSet("MODELVIEWER_DEBUG_TEXTURES")) {
+        QStringList assign;
+        for (int slot : m_meshTextureSlot) {
+            assign.append(QString::number(slot));
+        }
+        qInfo().noquote() << "[TEX] slots:" << m_textureSlots.size()
+                          << "meshes:" << meshes.size()
+                          << "assign:" << assign.join(',');
+    }
+}
+
+void RhiRenderer::buildTextureSrbVariants() {
+    for (int kind = 0; kind < kTexturedKindCount; ++kind) {
+        qDeleteAll(m_srbVariants[kind]);
+        m_srbVariants[kind].clear();
+    }
+    if (m_textureSlots.size() <= 1) {
+        return;
+    }
+
+    for (int kind = 0; kind < kTexturedKindCount; ++kind) {
+        QVector<QRhiShaderResourceBindings*>& variants = m_srbVariants[kind];
+        variants.resize(m_textureSlots.size());
+        for (int slot = 1; slot < m_textureSlots.size(); ++slot) {
+            variants[slot] = createTexturedSrb(
+                static_cast<TexturedSrbKind>(kind), m_textureSlots[slot].texture,
+                m_textureSlots[slot].sampler);
+        }
+    }
+}
+
+void RhiRenderer::destroyTextureSlots() {
+    for (int kind = 0; kind < kTexturedKindCount; ++kind) {
+        qDeleteAll(m_srbVariants[kind]);
+        m_srbVariants[kind].clear();
+    }
+    for (const TextureSlot& slot : m_textureSlots) {
+        delete slot.sampler;
+        delete slot.texture;
+    }
+    m_textureSlots.clear();
+    m_textureSlotByKey.clear();
+    m_meshTextureSlot.clear();
+}
+
+int RhiRenderer::texturedKindOf(QRhiShaderResourceBindings* base) const {
+    if (!base) {
+        return -1;
+    }
+    if (base == m_phongSrb || base == m_flatSrb || base == m_pbrSrb) {
+        return kTexturedBasic;
+    }
+    if (base == m_shadowedPhongSrb) {
+        return kTexturedShadowed;
+    }
+    if (base == m_clippedSrb) {
+        return kTexturedClipped;
+    }
+    return -1;
+}
+
+QRhiShaderResourceBindings* RhiRenderer::srbForMesh(
+    QRhiShaderResourceBindings* base, int meshIndex) const {
+    const int slot = m_meshTextureSlot.value(meshIndex, 0);
+    if (slot <= 0) {
+        return base;
+    }
+    const int kind = texturedKindOf(base);
+    if (kind < 0) {
+        return base;
+    }
+    const QVector<QRhiShaderResourceBindings*>& variants = m_srbVariants[kind];
+    if (slot >= variants.size() || !variants[slot]) {
+        return base;
+    }
+    return variants[slot];
+}
+
 void RhiRenderer::setPostProcessing(bool fxaa, bool ao, float aoStrength) {
     m_aoStrength = aoStrength;
     if (m_fxaaEnabled == fxaa && m_aoEnabled == ao) {
@@ -431,7 +674,22 @@ void RhiRenderer::setPostProcessing(bool fxaa, bool ao, float aoStrength) {
 
     m_fxaaEnabled = fxaa;
     m_aoEnabled = ao;
+    updatePostState();
+}
 
+void RhiRenderer::setToneMapping(bool enabled) {
+    if (m_tonemapEnabled == enabled) {
+        return;
+    }
+    m_tonemapEnabled = enabled;
+    updatePostState();
+}
+
+/// @brief 后处理开关变化后的统一重建流程
+///
+/// 场景管线与离屏目标共享同一个渲染通道描述（m_pipelineRp），
+/// 因此切换开关时必须先销毁管线、按需重建离屏目标，再整体重建。
+void RhiRenderer::updatePostState() {
     if (!m_initialized || !m_rhi || !m_rt) {
         return;
     }
@@ -457,12 +715,29 @@ void RhiRenderer::ensureSceneTarget(const QSize& size) {
 
     destroySceneTarget();
 
-    m_sceneColor = m_rhi->newTexture(QRhiTexture::RGBA8, size, 1,
-                                     QRhiTexture::RenderTarget);
+    // 色调映射需要 HDR 中间目标才能保留高光滚降；设备不支持时退化为 RGBA8。
+    m_sceneHdr = false;
+    bool colorCreated = false;
+    if (m_tonemapEnabled) {
+        m_sceneColor = m_rhi->newTexture(QRhiTexture::RGBA16F, size, 1,
+                                         QRhiTexture::RenderTarget);
+        if (m_sceneColor->create()) {
+            m_sceneHdr = true;
+            colorCreated = true;
+        } else {
+            delete m_sceneColor;
+            m_sceneColor = nullptr;
+        }
+    }
+    if (!m_sceneColor) {
+        m_sceneColor = m_rhi->newTexture(QRhiTexture::RGBA8, size, 1,
+                                         QRhiTexture::RenderTarget);
+    }
+
     m_sceneDepth = m_rhi->newTexture(QRhiTexture::D32F, size, 1,
                                      QRhiTexture::RenderTarget);
 
-    if (!m_sceneColor->create() || !m_sceneDepth->create()) {
+    if ((!colorCreated && !m_sceneColor->create()) || !m_sceneDepth->create()) {
         qWarning() << "Failed to create post-processing scene textures";
         destroySceneTarget();
         return;
@@ -645,6 +920,11 @@ void RhiRenderer::buildAllPipelines() {
     phongDesc.srb = m_phongSrb;
     m_phongPipeline = createPipeline(phongDesc);
 
+    PipelineDesc phongBlendDesc = phongDesc;
+    phongBlendDesc.blending = true;
+    phongBlendDesc.depthWrite = false;
+    m_phongBlendPipeline = createPipeline(phongBlendDesc);
+
     // ── 线框 ────────────────────────────────────────────────
     m_wireframeSrb = m_rhi->newShaderResourceBindings();
     m_wireframeSrb->setBindings({
@@ -712,6 +992,11 @@ void RhiRenderer::buildAllPipelines() {
     flatDesc.srb = m_flatSrb;
     m_flatPipeline = createPipeline(flatDesc);
 
+    PipelineDesc flatBlendDesc = flatDesc;
+    flatBlendDesc.blending = true;
+    flatBlendDesc.depthWrite = false;
+    m_flatBlendPipeline = createPipeline(flatBlendDesc);
+
     // ── PBR ────────────────────────────────────────────────
     m_pbrSrb = m_rhi->newShaderResourceBindings();
     m_pbrSrb->setBindings({
@@ -732,6 +1017,11 @@ void RhiRenderer::buildAllPipelines() {
     pbrDesc.layout = meshInputLayout();
     pbrDesc.srb = m_pbrSrb;
     m_pbrPipeline = createPipeline(pbrDesc);
+
+    PipelineDesc pbrBlendDesc = pbrDesc;
+    pbrBlendDesc.blending = true;
+    pbrBlendDesc.depthWrite = false;
+    m_pbrBlendPipeline = createPipeline(pbrBlendDesc);
 
     // ── 法线线段 ────────────────────────────────────────────
     m_normalLinesSrb = m_rhi->newShaderResourceBindings();
@@ -821,6 +1111,11 @@ void RhiRenderer::buildAllPipelines() {
         shadowedDesc.layout = meshInputLayout();
         shadowedDesc.srb = m_shadowedPhongSrb;
         m_shadowedPhongPipeline = createPipeline(shadowedDesc);
+
+        PipelineDesc shadowedBlendDesc = shadowedDesc;
+        shadowedBlendDesc.blending = true;
+        shadowedBlendDesc.depthWrite = false;
+        m_shadowedPhongBlendPipeline = createPipeline(shadowedBlendDesc);
     }
 
     // ── 天空盒 ──────────────────────────────────────────────
@@ -887,6 +1182,11 @@ void RhiRenderer::buildAllPipelines() {
     clippedDesc.srb = m_clippedSrb;
     clippedDesc.cull = QRhiGraphicsPipeline::None;
     m_clippedPipeline = createPipeline(clippedDesc);
+
+    PipelineDesc clippedBlendDesc = clippedDesc;
+    clippedBlendDesc.blending = true;
+    clippedBlendDesc.depthWrite = false;
+    m_clippedBlendPipeline = createPipeline(clippedBlendDesc);
 
     // ── 剖面封盖 ────────────────────────────────────────────
     m_capSrb = m_rhi->newShaderResourceBindings();
@@ -956,6 +1256,11 @@ void RhiRenderer::destroyPipelines() {
     delete m_flatPipeline; m_flatPipeline = nullptr;
     delete m_flatSrb; m_flatSrb = nullptr;
     delete m_pbrPipeline; m_pbrPipeline = nullptr;
+    delete m_phongBlendPipeline; m_phongBlendPipeline = nullptr;
+    delete m_flatBlendPipeline; m_flatBlendPipeline = nullptr;
+    delete m_pbrBlendPipeline; m_pbrBlendPipeline = nullptr;
+    delete m_shadowedPhongBlendPipeline; m_shadowedPhongBlendPipeline = nullptr;
+    delete m_clippedBlendPipeline; m_clippedBlendPipeline = nullptr;
     delete m_pbrSrb; m_pbrSrb = nullptr;
     delete m_normalLinesPipeline; m_normalLinesPipeline = nullptr;
     delete m_normalLinesSrb; m_normalLinesSrb = nullptr;
@@ -1060,6 +1365,8 @@ void RhiRenderer::uploadMeshes(QRhiCommandBuffer* cb,
             mesh->setBufferPool(&m_bufferPool);
             mesh->upload(batch);
         }
+        // 逐对象贴图：把每个网格自带的漫反射贴图建到独立槽位（同内容复用）
+        rebuildTextureSlots(batch, meshes);
         cb->resourceUpdate(batch);
         m_meshesUploaded = true;
         m_axisDirty = true;
@@ -1332,7 +1639,8 @@ int RhiRenderer::lodLevelFor(const RhiMesh* mesh) const {
 void RhiRenderer::drawMeshesIndexed(QRhiCommandBuffer* cb,
                                     const QVector<RhiMesh*>& meshes,
                                     QRhiShaderResourceBindings* srb, int slot,
-                                    bool useMaterial) {
+                                    bool useMaterial,
+                                    QRhiGraphicsPipeline* blendPipeline) {
     if (!srb) {
         return;
     }
@@ -1341,24 +1649,25 @@ void RhiRenderer::drawMeshesIndexed(QRhiCommandBuffer* cb,
 
     int lastMaterialSlot = -1;
     int lastSkinSlot = -1;
+    QRhiShaderResourceBindings* lastSrb = nullptr;
 
-    for (int i = 0; i < meshes.size(); ++i) {
+    auto drawOne = [&](int i) {
         RhiMesh* mesh = meshes[i];
-        if (isMeshCulled(mesh) || !mesh->vertexBuffer() ||
-            !mesh->indexBuffer()) {
-            ++m_stats.culled;
-            continue;
-        }
-
         const int skinSlot = m_meshSkinSlot.value(i, 0);
+
+        // 逐对象贴图：换了贴图槽就要换 SRB（其余绑定与动态偏移完全一致）
+        QRhiShaderResourceBindings* meshSrb =
+            useMaterial ? srbForMesh(srb, i) : srb;
 
         if (useMaterial) {
             const int materialSlot = m_meshMaterialSlot.value(i, i);
-            if (materialSlot != lastMaterialSlot || skinSlot != lastSkinSlot) {
+            if (meshSrb != lastSrb || materialSlot != lastMaterialSlot ||
+                skinSlot != lastSkinSlot) {
                 const QRhiCommandBuffer::DynamicOffset offsets[3] = {
                     frameOffset(slot), materialOffset(materialSlot),
                     skinOffset(skinSlot)};
-                cb->setShaderResources(srb, 3, offsets);
+                cb->setShaderResources(meshSrb, 3, offsets);
+                lastSrb = meshSrb;
                 lastMaterialSlot = materialSlot;
                 lastSkinSlot = skinSlot;
                 ++m_stats.materialBatches;
@@ -1378,7 +1687,7 @@ void RhiRenderer::drawMeshesIndexed(QRhiCommandBuffer* cb,
         }
 
         if (indexCount <= 0) {
-            continue;
+            return;
         }
 
         const QRhiCommandBuffer::VertexInput bindings[2] = {
@@ -1399,6 +1708,44 @@ void RhiRenderer::drawMeshesIndexed(QRhiCommandBuffer* cb,
         } else {
             ++m_stats.lod2;
         }
+    };
+
+    // 第一阶段：不透明与遮罩对象
+    QVector<int> blended;
+    for (int i = 0; i < meshes.size(); ++i) {
+        RhiMesh* mesh = meshes[i];
+        if (isMeshCulled(mesh) || !mesh->vertexBuffer() ||
+            !mesh->indexBuffer()) {
+            ++m_stats.culled;
+            continue;
+        }
+        if (useMaterial && blendPipeline && m_meshBlended.value(i, false)) {
+            blended.append(i);
+            continue;
+        }
+        drawOne(i);
+    }
+
+    // 第二阶段：混合对象，按距离由远到近绘制（关闭深度写入避免自遮挡）
+    if (blended.isEmpty() || !blendPipeline) {
+        return;
+    }
+
+    const QVector3D eye = m_slotEye[m_currentSlot];
+    std::sort(blended.begin(), blended.end(), [&](int a, int b) {
+        const float da =
+            (meshes[a]->boundingCenter() - eye).lengthSquared();
+        const float db =
+            (meshes[b]->boundingCenter() - eye).lengthSquared();
+        return da > db;
+    });
+
+    cb->setGraphicsPipeline(blendPipeline);
+    lastSrb = nullptr;
+    lastMaterialSlot = -1;
+    lastSkinSlot = -1;
+    for (int i : blended) {
+        drawOne(i);
     }
 }
 
@@ -1504,7 +1851,8 @@ void RhiRenderer::drawSurface(QRhiCommandBuffer* cb,
         return;
     }
     cb->setGraphicsPipeline(pipeline);
-    drawMeshesIndexed(cb, meshes, srb, slot, true);
+    drawMeshesIndexed(cb, meshes, srb, slot, true,
+                      usePbr ? m_pbrBlendPipeline : m_phongBlendPipeline);
 }
 
 void RhiRenderer::drawWireOverlay(QRhiCommandBuffer* cb,
@@ -1845,21 +2193,27 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
 
     QHash<quint64, int> materialSlotMap;
     QVector<MaterialUBOData> materialSlots;
+    m_meshBlended.fill(false, meshes.size());
     for (int i = 0; i < meshes.size(); ++i) {
         if (!meshes[i]) {
             continue;
         }
         const Material& meshMaterial = meshes[i]->material();
-        const float values[12] = {
+        const float values[15] = {
             meshMaterial.ambient.x(), meshMaterial.ambient.y(),
             meshMaterial.ambient.z(), meshMaterial.diffuse.x(),
             meshMaterial.diffuse.y(), meshMaterial.diffuse.z(),
             meshMaterial.specular.x(), meshMaterial.specular.y(),
             meshMaterial.specular.z(), meshMaterial.shininess,
-            meshMaterial.metallic, meshMaterial.roughness};
+            meshMaterial.metallic, meshMaterial.roughness,
+            meshMaterial.opacity, float(meshMaterial.alphaMode),
+            meshMaterial.alphaCutoff};
         const quint64 hash =
             qHash(QByteArray(reinterpret_cast<const char*>(values),
                              sizeof(values)));
+
+        // 混合模式的对象需要在不透明对象之后单独绘制
+        m_meshBlended[i] = (meshMaterial.alphaMode == 2);
 
         auto it = materialSlotMap.find(hash);
         if (it != materialSlotMap.end()) {
@@ -1876,6 +2230,9 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         data.shininess = meshMaterial.shininess;
         data.metallic = meshMaterial.metallic;
         data.roughness = meshMaterial.roughness;
+        data.opacity = meshMaterial.opacity;
+        data.alphaMode = float(meshMaterial.alphaMode);
+        data.alphaCutoff = meshMaterial.alphaCutoff;
         std::memcpy(data.ambient, &meshMaterial.ambient, sizeof(float) * 3);
         std::memcpy(data.diffuse, &meshMaterial.diffuse, sizeof(float) * 3);
         std::memcpy(data.specular, &meshMaterial.specular, sizeof(float) * 3);
@@ -1943,7 +2300,8 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         postData.aoRadius = 2.5f;
         postData.fxaaEnabled = m_fxaaEnabled ? 1.0f : 0.0f;
         postData.aoEnabled = m_aoEnabled ? 1.0f : 0.0f;
-        postData.exposure = 1.0f;
+        postData.exposure = m_exposure;
+        postData.tonemapEnabled = m_tonemapEnabled ? 1.0f : 0.0f;
 
         auto* postBatch = m_rhi->nextResourceUpdateBatch();
         postBatch->updateDynamicBuffer(m_postUBO, 0, sizeof(postData), &postData);
@@ -2022,21 +2380,24 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         case RenderMode::FlatShading:
             if (m_flatPipeline) {
                 cb->setGraphicsPipeline(m_flatPipeline);
-                drawMeshesIndexed(cb, meshes, m_flatSrb, 0, true);
+                drawMeshesIndexed(cb, meshes, m_flatSrb, 0, true,
+                              m_flatBlendPipeline);
             }
             break;
 
         case RenderMode::PBR:
             if (m_pbrPipeline) {
                 cb->setGraphicsPipeline(m_pbrPipeline);
-                drawMeshesIndexed(cb, meshes, m_pbrSrb, 0, true);
+                drawMeshesIndexed(cb, meshes, m_pbrSrb, 0, true,
+                              m_pbrBlendPipeline);
             }
             break;
 
         case RenderMode::ShadowMapping:
             if (m_shadowedPhongPipeline) {
                 cb->setGraphicsPipeline(m_shadowedPhongPipeline);
-                drawMeshesIndexed(cb, meshes, m_shadowedPhongSrb, 0, true);
+                drawMeshesIndexed(cb, meshes, m_shadowedPhongSrb, 0, true,
+                              m_shadowedPhongBlendPipeline);
             } else {
                 drawSurface(cb, meshes, 0);
             }
@@ -2075,7 +2436,8 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         case RenderMode::ClippingPlane:
             if (m_clippedPipeline) {
                 cb->setGraphicsPipeline(m_clippedPipeline);
-                drawMeshesIndexed(cb, meshes, m_clippedSrb, 0, true);
+                drawMeshesIndexed(cb, meshes, m_clippedSrb, 0, true,
+                                  m_clippedBlendPipeline);
             }
             drawCap(cb, 0);
             break;

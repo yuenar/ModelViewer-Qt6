@@ -20,6 +20,7 @@
 #include <assimp/scene.h>
 #include <assimp/postprocess.h>
 #include <assimp/material.h>
+#include <assimp/GltfMaterial.h>
 
 // Qt 头文件
 #include <QFileInfo>
@@ -53,6 +54,90 @@ QVector3D materialDiffuse(const aiScene* scene, unsigned int materialIndex) {
     return QVector3D(color.r, color.g, color.b);
   }
   return QVector3D(0.8f, 0.8f, 0.8f);
+}
+
+/// @brief 读取材质的透明度信息（不透明度 / alpha 模式 / 遮罩阈值）
+///
+/// 优先级：glTF 的 alphaMode 字段 > 常规 opacity 推断。
+/// - glTF "MASK"  → 遮罩（alpha test）
+/// - glTF "BLEND" → 混合
+/// - 其它格式只要 opacity < 1 就按混合处理
+void materialAlpha(const aiScene* scene, unsigned int materialIndex,
+                   float* opacity, int* alphaMode, float* alphaCutoff) {
+  *opacity = 1.0f;
+  *alphaMode = 0;
+  *alphaCutoff = 0.5f;
+  if (!scene || materialIndex >= scene->mNumMaterials || !scene->mMaterials) {
+    return;
+  }
+  aiMaterial* material = scene->mMaterials[materialIndex];
+
+  aiString gltfAlphaMode;
+  if (material->Get(AI_MATKEY_GLTF_ALPHAMODE, gltfAlphaMode) == AI_SUCCESS) {
+    const QString mode = QString::fromUtf8(gltfAlphaMode.C_Str()).toUpper();
+    if (mode == QStringLiteral("MASK")) {
+      *alphaMode = 1;
+    } else if (mode == QStringLiteral("BLEND")) {
+      *alphaMode = 2;
+    }
+  }
+
+  float cutoff = 0.5f;
+  if (material->Get(AI_MATKEY_GLTF_ALPHACUTOFF, cutoff) == AI_SUCCESS) {
+    *alphaCutoff = qBound(0.0f, cutoff, 1.0f);
+  }
+
+  float dissolve = 1.0f;
+  if (material->Get(AI_MATKEY_OPACITY, dissolve) == AI_SUCCESS) {
+    *opacity = qBound(0.0f, dissolve, 1.0f);
+  }
+  if (*alphaMode == 0 && *opacity < 0.999f) {
+    *alphaMode = 2;
+  }
+}
+
+/// @brief 按漫反射贴图的 alpha 通道推断 alpha 模式
+///
+/// 很多格式（OBJ/FBX）不携带 alphaMode 语义，但贴图本身带透明信息：
+/// - 存在大量 alpha == 0 的像素 → 视为镂空（遮罩模式，alpha test）
+/// - alpha 连续变化 → 视为半透明（混合模式）
+/// 只有在材质本身没有给出透明度信息时才推断，避免覆盖 glTF 的显式声明。
+void inferAlphaModeFromTexture(CpuMesh* mesh) {
+  if (!mesh || mesh->alphaMode != 0 || mesh->opacity < 0.999f ||
+      mesh->diffuseTexture.isNull()) {
+    return;
+  }
+  const QImage image = mesh->diffuseTexture.convertToFormat(QImage::Format_RGBA8888);
+  if (!image.hasAlphaChannel()) {
+    return;
+  }
+
+  qint64 zero = 0;
+  qint64 partial = 0;
+  qint64 total = 0;
+  // 隔行隔列采样，避免大贴图在加载线程上做整幅扫描
+  for (int y = 0; y < image.height(); y += 2) {
+    const uchar* row = image.constScanLine(y);
+    for (int x = 0; x < image.width(); x += 2) {
+      const int alpha = row[x * 4 + 3];
+      ++total;
+      if (alpha == 0) {
+        ++zero;
+      } else if (alpha < 250) {
+        ++partial;
+      }
+    }
+  }
+  if (total == 0) {
+    return;
+  }
+
+  if (zero * 100 > total * 5) {
+    mesh->alphaMode = 1;   // 镂空：遮罩剔除
+    mesh->alphaCutoff = 0.5f;
+  } else if (partial * 100 > total * 5) {
+    mesh->alphaMode = 2;   // 半透明：混合
+  }
 }
 
 /// @brief 读取材质漫反射贴图（内嵌或外部文件）
@@ -103,6 +188,9 @@ CpuMesh buildMesh(const aiScene* scene, const aiMesh* aiMesh,
   cpuMesh.name = name;
   cpuMesh.baseColor = materialDiffuse(scene, aiMesh->mMaterialIndex);
   cpuMesh.diffuseTexture = diffuseTexture;
+  materialAlpha(scene, aiMesh->mMaterialIndex, &cpuMesh.opacity,
+                &cpuMesh.alphaMode, &cpuMesh.alphaCutoff);
+  inferAlphaModeFromTexture(&cpuMesh);
 
   const QMatrix4x4 normalMatrix = transform.inverted().transposed();
 

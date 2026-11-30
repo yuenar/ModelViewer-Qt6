@@ -28,6 +28,8 @@
 class QAction;
 class QActionGroup;
 class QDockWidget;
+class QDragEnterEvent;
+class QDropEvent;
 class QDoubleSpinBox;
 class QLabel;
 class QListWidget;
@@ -81,6 +83,11 @@ class MainWindow : public QMainWindow {
   void setMsaa(int samples);
   void setFxaaEnabled(bool enabled);
   void setAoEnabled(bool enabled);
+  /// @brief 色调映射（ACES + sRGB 编码），默认关闭
+  void setToneMappingEnabled(bool enabled);
+  bool isToneMappingEnabled() const;
+  /// @brief 曝光倍率（仅色调映射路径生效）
+  void setExposure(float exposure);
   QString renderStatsText() const;
 
   /// @brief 动画控制
@@ -115,6 +122,11 @@ class MainWindow : public QMainWindow {
 
  signals:
   void modelLoaded();
+
+ protected:
+  /// @brief 从资源管理器拖入模型文件
+  void dragEnterEvent(QDragEnterEvent* event) override;
+  void dropEvent(QDropEvent* event) override;
 
  private slots:
   void onOpenFile();
@@ -179,6 +191,9 @@ class MainWindow : public QMainWindow {
   void loadRecentFile(const QString& path);
   bool exportMeshesTo(const QString& path, QString* errorMessage);
 
+  /// @brief 从拖放队列取出下一个文件加载（前一次加载结束后调用）
+  void openNextQueuedModel();
+
   QJsonObject captureSceneState() const;
   bool applySceneState(const QJsonObject& root, QString* errorMessage);
   void onToggleLocalSync(bool enabled);
@@ -208,6 +223,7 @@ class MainWindow : public QMainWindow {
   QAction* m_actionGrid = nullptr;
   QAction* m_actionFxaa = nullptr;
   QAction* m_actionAo = nullptr;
+  QAction* m_actionTonemap = nullptr;
   QAction* m_openAction = nullptr;
   QMenu* m_recentMenu = nullptr;
 
@@ -226,6 +242,7 @@ class MainWindow : public QMainWindow {
 
   QString m_currentFilePath;
   QString m_pendingPath;
+  QStringList m_pendingOpenQueue;  ///< 拖放/批量打开的文件队列
   QStringList m_recentFiles;
   QFutureWatcher<ModelAsset> m_loadWatcher;
 

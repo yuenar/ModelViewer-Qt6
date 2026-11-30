@@ -99,6 +99,21 @@ struct Material {
   /// 0 表示镜面般光滑，1 表示完全粗糙。
   /// 默认 0.5，适合大多数常见表面。
   float roughness = 0.5f;
+
+  /// @brief 不透明度（1 完全不透明，0 完全透明）
+  ///
+  /// 与 alphaMode 配合使用：遮罩模式用它做阈值比较，
+  /// 混合模式用它作为最终 alpha 的乘数。
+  float opacity = 1.0f;
+
+  /// @brief alpha 模式：0 不透明 / 1 遮罩（alpha test）/ 2 混合（blend）
+  ///
+  /// 混合模式的对象会被排到不透明对象之后、按距离由远到近绘制，
+  /// 并关闭深度写入，以保证玻璃、叶片等内容正确叠合。
+  int alphaMode = 0;
+
+  /// @brief 遮罩模式的丢弃阈值（仅 alphaMode == 1 使用）
+  float alphaCutoff = 0.5f;
 };
 
 #endif  // MODELVIEWER_SRC_CORE_MATERIAL_H_

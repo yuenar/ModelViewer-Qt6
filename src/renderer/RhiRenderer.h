@@ -52,6 +52,10 @@ struct alignas(16) MaterialUBOData {
   float ambient[3];  float shininess;
   float diffuse[3];  float metallic;
   float specular[3]; float roughness;
+  float opacity;      ///< 不透明度
+  float alphaMode;    ///< 0 不透明 / 1 遮罩 / 2 混合
+  float alphaCutoff;  ///< 遮罩阈值
+  float padding0;
 };
 
 /// @brief 渐变背景统一缓冲区
@@ -77,7 +81,7 @@ struct alignas(16) ShadowUBOData {
   float shadowBias[16];
 };
 
-/// @brief 后处理参数（FXAA / 深度 AO）
+/// @brief 后处理参数（FXAA / 深度 AO / 色调映射）
 struct alignas(16) PostUBOData {
   float texelX;
   float texelY;
@@ -89,7 +93,7 @@ struct alignas(16) PostUBOData {
   float fxaaEnabled;
   float aoEnabled;
   float exposure;
-  float padding0;
+  float tonemapEnabled;  ///< 1 启用 ACES 色调映射 + 线性→sRGB 编码
   float padding1;
 };
 
@@ -213,14 +217,39 @@ class RhiRenderer {
   /// @brief 最近一帧的渲染统计
   const RenderStats& stats() const { return m_stats; }
 
-  /// @brief 后处理开关（FXAA / 深度 AO）
+  /// @brief 逐对象贴图已建立的槽位数量（含槽 0 的回退贴图）
+  int textureSlotCount() const { return m_textureSlots.size(); }
+  /// @brief 指定对象实际使用的贴图槽（0 = 回退贴图）
+  int meshTextureSlot(int meshIndex) const {
+    return m_meshTextureSlot.value(meshIndex, 0);
+  }
+
+  /// @brief 后处理开关（FXAA / 深度 AO / 色调映射）
   ///
   /// 开启后场景先渲染到离屏纹理，再通过全屏后处理通道输出。
   /// 与 MSAA 互斥：MSAA 开启时应关闭后处理。
   void setPostProcessing(bool fxaa, bool ao, float aoStrength = 0.6f);
+
+  /// @brief 色调映射开关（ACES 近似 + 线性→sRGB 编码）
+  ///
+  /// 开启后走离屏路径：场景以线性值（优先 RGBA16F，不支持时退化为 RGBA8）
+  /// 渲染到中间目标，再由后处理通道完成曝光、色调映射与 sRGB 编码。
+  /// 关闭时保持原有的直接输出行为。
+  void setToneMapping(bool enabled);
+  bool isToneMappingEnabled() const { return m_tonemapEnabled; }
+
+  /// @brief 曝光倍率（仅色调映射路径生效）
+  ///
+  /// 默认 0.45 是经验值：场景着色输出接近显示域，经 ACES + sRGB 编码后
+  /// 整体会明显变亮，用 0.45 把中间调拉回开启前的观感，只保留高光滚降。
+  void setExposure(float exposure) { m_exposure = qBound(0.05f, exposure, 8.0f); }
+  float exposure() const { return m_exposure; }
+
   bool isFxaaEnabled() const { return m_fxaaEnabled; }
   bool isAoEnabled() const { return m_aoEnabled; }
-  bool isPostEnabled() const { return m_fxaaEnabled || m_aoEnabled; }
+  bool isPostEnabled() const {
+    return m_fxaaEnabled || m_aoEnabled || m_tonemapEnabled;
+  }
 
   void render(QRhiCommandBuffer* cb,
               const QVector<RhiMesh*>& meshes,
@@ -242,6 +271,7 @@ class RhiRenderer {
     QRhiGraphicsPipeline::FrontFace frontFace = QRhiGraphicsPipeline::CCW;
     QRhiRenderPassDescriptor* renderPass = nullptr;
     int sampleCount = -1;   ///< -1 自动（离屏/交换链），否则使用指定采样数
+    bool blending = false;  ///< 开启标准 alpha 混合（透明对象使用）
   };
 
   QRhiGraphicsPipeline* createPipeline(const PipelineDesc& desc);
@@ -262,6 +292,43 @@ class RhiRenderer {
   void createPostResources();
   void destroyPostResources();
   void drawPost(QRhiCommandBuffer* cb);
+
+  /// @brief 后处理状态变化后重建管线与离屏目标
+  void updatePostState();
+
+  // ── 逐对象贴图 ────────────────────────────────────────────
+  /// @brief 单个贴图槽：纹理 + 采样器（槽 0 保留给回退贴图，不在此表）
+  struct TextureSlot {
+    QRhiTexture* texture = nullptr;
+    QRhiSampler* sampler = nullptr;
+  };
+
+  /// @brief 带贴图绑定的 SRB 种类（绑定布局不同，变体不可混用）
+  enum TexturedSrbKind {
+    kTexturedBasic = 0,     ///< phong / flat / pbr：绑定 0、1、3、4
+    kTexturedShadowed = 1,  ///< shadowed_phong：额外绑定 2（阴影图）
+    kTexturedClipped = 2,   ///< clipped_mesh：额外绑定 2（裁剪 UBO）
+    kTexturedKindCount = 3
+  };
+
+  /// @brief 按网格自带的 CpuMesh 贴图重建贴图槽与 SRB 变体（需在帧内调用）
+  void rebuildTextureSlots(QRhiResourceUpdateBatch* batch,
+                           const QVector<RhiMesh*>& meshes);
+  /// @brief 创建一个带贴图的 SRB 变体
+  QRhiShaderResourceBindings* createTexturedSrb(TexturedSrbKind kind,
+                                                QRhiTexture* texture,
+                                                QRhiSampler* sampler);
+  /// @brief 为所有已存在的贴图槽建立三类 SRB 变体
+  void buildTextureSrbVariants();
+  /// @brief 释放贴图槽与全部 SRB 变体
+  void destroyTextureSlots();
+  /// @brief 取某个网格应使用的 SRB（槽 0 或无变体时回退到基础 SRB）
+  QRhiShaderResourceBindings* srbForMesh(QRhiShaderResourceBindings* base,
+                                         int meshIndex) const;
+  /// @brief 基础 SRB 对应的带贴图种类，未知返回 -1
+  int texturedKindOf(QRhiShaderResourceBindings* base) const;
+  /// @brief 贴图内容哈希（同内容不同对象共享一个槽）
+  static quint64 imageKey(const QImage& image);
 
   void rebuildCapGeometry(const QVector<RhiMesh*>& meshes);
   void uploadCapGeometry(QRhiResourceUpdateBatch* batch);
@@ -287,7 +354,8 @@ class RhiRenderer {
   void drawSkybox(QRhiCommandBuffer* cb);
   void drawMeshesIndexed(QRhiCommandBuffer* cb, const QVector<RhiMesh*>& meshes,
                          QRhiShaderResourceBindings* srb, int slot,
-                         bool useMaterial = false);
+                         bool useMaterial = false,
+                         QRhiGraphicsPipeline* blendPipeline = nullptr);
   void drawWireframe(QRhiCommandBuffer* cb, const QVector<RhiMesh*>& meshes,
                      QRhiShaderResourceBindings* srb, int slot);
   void drawNormalLines(QRhiCommandBuffer* cb, const QVector<RhiMesh*>& meshes,
@@ -347,6 +415,12 @@ class RhiRenderer {
   QImage m_diffuseImage;
   bool m_diffuseDirty = false;
   bool m_diffuseUploadPending = false;
+
+  // ── 逐对象贴图 ────────────────────────────────────────────
+  QVector<TextureSlot> m_textureSlots;      ///< 索引即槽号，0 为占位（回退）
+  QHash<quint64, int> m_textureSlotByKey;   ///< 内容哈希 → 槽号
+  QVector<int> m_meshTextureSlot;           ///< 每个对象使用的贴图槽（0 回退）
+  QVector<QRhiShaderResourceBindings*> m_srbVariants[kTexturedKindCount];
   QRhiBuffer* m_bgUBO = nullptr;
   QRhiBuffer* m_bgVBuf = nullptr;
   QRhiBuffer* m_normalUBO = nullptr;
@@ -382,6 +456,15 @@ class RhiRenderer {
   QRhiGraphicsPipeline* m_pbrPipeline = nullptr;
   QRhiShaderResourceBindings* m_pbrSrb = nullptr;
 
+  // ── 透明混合管线（与对应基础管线同布局，仅开启 alpha 混合、关闭深度写入）──
+  QRhiGraphicsPipeline* m_phongBlendPipeline = nullptr;
+  QRhiGraphicsPipeline* m_flatBlendPipeline = nullptr;
+  QRhiGraphicsPipeline* m_pbrBlendPipeline = nullptr;
+  QRhiGraphicsPipeline* m_shadowedPhongBlendPipeline = nullptr;
+  QRhiGraphicsPipeline* m_clippedBlendPipeline = nullptr;
+  /// @brief 每个对象是否为混合模式（每帧按材质刷新）
+  QVector<bool> m_meshBlended;
+
   // ── 法线线段 ──────────────────────────────────────────────
   QRhiGraphicsPipeline* m_normalLinesPipeline = nullptr;
   QRhiShaderResourceBindings* m_normalLinesSrb = nullptr;
@@ -408,9 +491,12 @@ class RhiRenderer {
   QRhiGraphicsPipeline* m_selectionPipeline = nullptr;
   QRhiShaderResourceBindings* m_selectionSrb = nullptr;
 
-  // ── 后处理（FXAA / AO）────────────────────────────────────
+  // ── 后处理（FXAA / AO / 色调映射）────────────────────────
   bool m_fxaaEnabled = false;
   bool m_aoEnabled = false;
+  bool m_tonemapEnabled = false;   ///< ACES 色调映射 + sRGB 编码
+  float m_exposure = 0.45f;        ///< 曝光倍率（经验默认值，见 setExposure 注释）
+  bool m_sceneHdr = false;         ///< 场景中间目标是否为 RGBA16F
   float m_aoStrength = 0.6f;
   QRhiTexture* m_sceneColor = nullptr;
   QRhiTexture* m_sceneDepth = nullptr;

@@ -160,6 +160,8 @@ void RhiWidget::initialize(QRhiCommandBuffer* cb) {
         m_renderer = new RhiRenderer(rhi(), renderTarget());
         m_renderer->setDiffuseTexture(m_pendingDiffuseTexture);
         m_renderer->setPostProcessing(m_fxaaEnabled, m_aoEnabled);
+        m_renderer->setToneMapping(m_tonemapEnabled);
+        m_renderer->setExposure(m_exposure);
         for (auto it = m_shaderOverrides.constBegin();
              it != m_shaderOverrides.constEnd(); ++it) {
             m_renderer->setShaderOverride(it.key(), it.value());
@@ -262,13 +264,10 @@ void RhiWidget::setCPUMeshes(const QVector<CpuMesh>& meshes, const QString& labe
         m_material.diffuse = meshes.first().baseColor;
     }
 
+    // 逐对象贴图由渲染器按每个网格自带的漫反射贴图建立独立槽位，
+    // 这里只清空全局回退贴图（回退为 1x1 白色），避免首个网格的贴图
+    // 被错误地套用到所有对象上。
     m_pendingDiffuseTexture = QImage();
-    for (const CpuMesh& cpuMesh : meshes) {
-        if (!cpuMesh.diffuseTexture.isNull()) {
-            m_pendingDiffuseTexture = cpuMesh.diffuseTexture;
-            break;
-        }
-    }
     if (m_renderer) {
         m_renderer->setDiffuseTexture(m_pendingDiffuseTexture);
     }
@@ -475,9 +474,16 @@ void RhiWidget::setMultiView(bool enabled) {
 void RhiWidget::setMaterial(const Material& mat) {
     m_material = mat;
     for (RhiMesh* mesh : m_meshes) {
-        if (mesh) {
-            mesh->setMaterial(mat);
+        if (!mesh) {
+            continue;
         }
+        // 逐对象透明度来自模型材质，不能被全局材质设置覆盖
+        Material perMesh = mat;
+        const Material previous = mesh->material();
+        perMesh.opacity = previous.opacity;
+        perMesh.alphaMode = previous.alphaMode;
+        perMesh.alphaCutoff = previous.alphaCutoff;
+        mesh->setMaterial(perMesh);
     }
     update();
 }
@@ -723,11 +729,13 @@ void RhiWidget::setMsaaSampleCount(int samples) {
     }
 
     // MSAA 与后处理互斥：开启 MSAA 时自动关闭离屏后处理
-    if (samples > 1 && (m_fxaaEnabled || m_aoEnabled)) {
+    if (samples > 1 && (m_fxaaEnabled || m_aoEnabled || m_tonemapEnabled)) {
         m_fxaaEnabled = false;
         m_aoEnabled = false;
+        m_tonemapEnabled = false;
         if (m_renderer) {
             m_renderer->setPostProcessing(false, false);
+            m_renderer->setToneMapping(false);
         }
     }
 
@@ -747,6 +755,28 @@ void RhiWidget::setPostProcessing(bool fxaa, bool ao) {
 
     if (m_renderer) {
         m_renderer->setPostProcessing(fxaa, ao);
+    }
+    update();
+}
+
+void RhiWidget::setToneMapping(bool enabled) {
+    m_tonemapEnabled = enabled;
+
+    // 与后处理一致：色调映射走离屏路径，MSAA 必须先关闭
+    if (enabled && sampleCount() > 1) {
+        QRhiWidget::setSampleCount(1);
+    }
+
+    if (m_renderer) {
+        m_renderer->setToneMapping(enabled);
+    }
+    update();
+}
+
+void RhiWidget::setExposure(float exposure) {
+    m_exposure = qBound(0.05f, exposure, 8.0f);
+    if (m_renderer) {
+        m_renderer->setExposure(m_exposure);
     }
     update();
 }
