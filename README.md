@@ -206,26 +206,32 @@ cmake --build . --config Release
 ```
 
 ##### Windows (Visual Studio)
+
+assimp 的查找顺序：vcpkg 已安装 → 本地源码 → 联网拉取 v5.4.3。走源码构建时
+桌面端编译为静态库，不需要额外部署 assimp DLL，也不依赖网络。
+
 ```bash
-# 1. Install vcpkg and dependencies
+# 方式 A（离线可用）：assimp 5.4.3 源码放在仓库同级目录，自动探测
+#   <parent>/third_party/assimp-5.4.3/
+#   或显式指定：cmake -B build -S . -DASSIMP_LOCAL_SOURCE_DIR=<assimp-src>
+
+# 方式 B：用 vcpkg 装（根目录由 VCPKG_ROOT / D:/vcpkg / C:/vcpkg 自动探测）
 git clone https://github.com/Microsoft/vcpkg.git
-cd vcpkg
-./bootstrap-vcpkg.bat
-vcpkg install assimp:x64-windows
+cd vcpkg && ./bootstrap-vcpkg.bat && vcpkg install assimp:x64-windows
 
-# 2. Configure from the repository root (Qt is auto-detected from D:/Qt/6.*)
+# 配置（Qt 从 C:/Qt/6.* 或 D:/Qt/6.* 自动探测；也可 -DQT_ROOT=<path-to-qt-kit>）
 cmake -B build -S .
-#    If Qt is elsewhere, pass -DQT_ROOT=<path-to-qt-kit>
 
-# 3. Build
-cmake --build build --config Release
+# 构建
+cmake --build build
 
-# 4. Run (Qt and assimp DLLs must be on PATH, or use windeployqt)
-build/Release/ModelViewer.exe
+# 运行（走 vcpkg 时 assimp/Qt DLL 需在 PATH，或 use windeployqt）
+build/ModelViewer.exe
 ```
 
-> `VCPKG_APPLOCAL_DEPS` is disabled by default to avoid the PowerShell/AMSI
-> failure of `applocal.ps1`; deployment is done via PATH or `windeployqt`.
+> 两种方式都找不到时才会联网 `FetchContent` 拉取 v5.4.3（需要能访问 GitHub）。
+> vcpkg 模式下 `VCPKG_APPLOCAL_DEPS` 默认关闭，避免 `applocal.ps1` 在部分
+> PowerShell/AMSI 环境崩溃；部署走 PATH 或 `windeployqt`。
 
 ##### Linux (Ubuntu/Debian)
 ```bash

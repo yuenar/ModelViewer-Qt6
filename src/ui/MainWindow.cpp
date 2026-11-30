@@ -1448,6 +1448,8 @@ QJsonObject MainWindow::captureSceneState() const {
         object.insert("opacity", double(material.opacity));
         object.insert("alphaMode", material.alphaMode);
         object.insert("alphaCutoff", double(material.alphaCutoff));
+        object.insert("normalScale", double(material.normalScale));
+        object.insert("normalFlipY", material.normalFlipY);
         object.insert("stamp",
                       double(m_objectStamps.value(object.value("name").toString(),
                                                  0)));
@@ -1584,7 +1586,9 @@ bool MainWindow::applySceneState(const QJsonObject& root, QString* errorMessage)
         const QJsonArray color = object.value("color").toArray();
         const bool hasAlpha = object.contains("opacity") ||
                               object.contains("alphaMode") ||
-                              object.contains("alphaCutoff");
+                              object.contains("alphaCutoff") ||
+                              object.contains("normalScale") ||
+                              object.contains("normalFlipY");
         if (color.size() == 3 || hasAlpha) {
             Material material = m_rhiWidget->meshMaterial(target);
             if (color.size() == 3) {
@@ -1598,6 +1602,10 @@ bool MainWindow::applySceneState(const QJsonObject& root, QString* errorMessage)
                                      .toInt(material.alphaMode);
             material.alphaCutoff = float(object.value("alphaCutoff")
                                              .toDouble(material.alphaCutoff));
+            material.normalScale = float(object.value("normalScale")
+                                             .toDouble(material.normalScale));
+            material.normalFlipY = object.value("normalFlipY")
+                                       .toBool(material.normalFlipY);
             m_rhiWidget->setMeshMaterial(target, material);
         }
 

@@ -7,6 +7,7 @@
 #include <QPushButton>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QCheckBox>
 #include "../core/Material.h"
 
 class MaterialDialog : public QDialog {
@@ -34,6 +35,8 @@ private:
     QDoubleSpinBox* m_opacitySpin = nullptr;
     QDoubleSpinBox* m_alphaCutoffSpin = nullptr;
     QComboBox* m_alphaModeCombo = nullptr;
+    QDoubleSpinBox* m_normalScaleSpin = nullptr;
+    QCheckBox* m_normalFlipYCheck = nullptr;
     
     QPushButton* m_okButton = nullptr;
     QPushButton* m_cancelButton = nullptr;

@@ -111,6 +111,22 @@ void MaterialDialog::setupUI() {
     gridLayout->addWidget(cutoffLabel, 8, 0);
     gridLayout->addWidget(m_alphaCutoffSpin, 8, 1);
 
+    // 法线贴图强度（仅 PBR + 法线贴图时生效）
+    auto* normalScaleLabel = new QLabel("Normal Scale:", this);
+    m_normalScaleSpin = new QDoubleSpinBox(this);
+    m_normalScaleSpin->setRange(0.0, 4.0);
+    m_normalScaleSpin->setSingleStep(0.1);
+    m_normalScaleSpin->setValue(m_material.normalScale);
+
+    gridLayout->addWidget(normalScaleLabel, 9, 0);
+    gridLayout->addWidget(m_normalScaleSpin, 9, 1);
+
+    // 法线贴图 Y 方向（DirectX 约定的贴图需勾选）
+    m_normalFlipYCheck = new QCheckBox("Flip Normal Y (DirectX)", this);
+    m_normalFlipYCheck->setChecked(m_material.normalFlipY);
+
+    gridLayout->addWidget(m_normalFlipYCheck, 10, 0, 1, 2);
+
     layout->addLayout(gridLayout);
     
     // Buttons
@@ -139,6 +155,8 @@ Material MaterialDialog::getMaterial() const {
         mat.alphaMode = 2;
     }
     mat.alphaCutoff = float(m_alphaCutoffSpin->value());
+    mat.normalScale = float(m_normalScaleSpin->value());
+    mat.normalFlipY = m_normalFlipYCheck->isChecked();
     return mat;
 }
 

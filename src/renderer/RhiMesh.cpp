@@ -23,6 +23,8 @@ RhiMesh::RhiMesh(QRhi* rhi, const CpuMesh& cpu)
     m_material.opacity = cpu.opacity;
     m_material.alphaMode = cpu.alphaMode;
     m_material.alphaCutoff = cpu.alphaCutoff;
+    m_material.metallic = cpu.metallic;
+    m_material.roughness = cpu.roughness;
     initSkinData(cpu);
     if (m_skinned) {
         updateBoneMatrices(nullptr);
@@ -150,6 +152,7 @@ void RhiMesh::skinVertices() {
 
         QVector3D position;
         QVector3D normal;
+        QVector3D tangent;
         for (int k = 0; k < 4; ++k) {
             const float weight = skin.weight[k];
             if (weight <= 1e-6f) {
@@ -161,6 +164,8 @@ void RhiMesh::skinVertices() {
             }
             position += weight * m_boneMatrices[bone].map(src.position);
             normal += weight * m_boneNormalMatrices[bone].mapVector(src.normal);
+            tangent += weight * m_boneNormalMatrices[bone].mapVector(
+                                   src.tangent.toVector3D());
         }
 
         m_cpuData.vertices[i].position = position;
@@ -168,6 +173,12 @@ void RhiMesh::skinVertices() {
             m_cpuData.vertices[i].normal = normal.normalized();
         } else {
             m_cpuData.vertices[i].normal = src.normal;
+        }
+        if (tangent.lengthSquared() > 1e-12f) {
+            m_cpuData.vertices[i].tangent =
+                QVector4D(tangent.normalized(), src.tangent.w());
+        } else {
+            m_cpuData.vertices[i].tangent = src.tangent;
         }
     }
 }
@@ -213,6 +224,12 @@ void RhiMesh::rebuildCpuData(bool updateDerived) {
     for (auto& vertex : m_cpuData.vertices) {
         vertex.position = m_transform.map(vertex.position);
         vertex.normal = normalMatrix.mapVector(vertex.normal).normalized();
+        const QVector3D tangent =
+            normalMatrix.mapVector(vertex.tangent.toVector3D());
+        if (tangent.lengthSquared() > 1e-12f) {
+            vertex.tangent = QVector4D(tangent.normalized(),
+                                       vertex.tangent.w());
+        }
     }
 
     m_cpuData.bbox = BoundingBox();

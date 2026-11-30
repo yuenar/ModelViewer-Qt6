@@ -1,12 +1,16 @@
 #version 460
 
-// 基于物理的 Cook-Torrance 光照（解析光源，无贴图）
+// 基于物理的 Cook-Torrance 光照（解析光源 + 颜色/法线/金属粗糙度贴图）
 layout(location = 0) in  vec3 fragPos;
 layout(location = 1) in  vec3 fragNormal;
 layout(location = 2) in  vec2 vTexCoord;
+layout(location = 3) in  vec3 vTangent;
+layout(location = 4) in  vec3 vBitangent;
 layout(location = 0) out vec4 outColor;
 
 layout(binding = 3) uniform sampler2D diffuseMap;
+layout(binding = 5) uniform sampler2D normalMap;
+layout(binding = 6) uniform sampler2D metalRoughMap;
 
 layout(std140, binding = 0) uniform FrameUBO {
     mat4 model; mat4 view; mat4 projection; mat4 normalMatrix;
@@ -23,6 +27,10 @@ layout(std140, binding = 1) uniform MaterialUBO {
     float alphaMode;    // 0 不透明 / 1 遮罩 / 2 混合
     float alphaCutoff;  // 遮罩丢弃阈值
     float matPadding;
+    float normalMapEnabled;     // 1 使用法线贴图
+    float normalFlipY;          // 1 翻转法线贴图 Y
+    float normalScale;          // 法线贴图强度
+    float metalRoughMapEnabled; // 1 使用金属度-粗糙度贴图（G=粗糙，B=金属）
 };
 
 const float PI = 3.14159265359;
@@ -77,12 +85,30 @@ vec4 resolveTexel(vec2 uv, float opacity, float alphaMode, float alphaCutoff) {
 
 void main() {
     vec3 N = normalize(fragNormal);
+    // 切线空间法线贴图：无贴图时 N 保持顶点法线
+    if (normalMapEnabled > 0.5) {
+        vec3 nm = texture(normalMap, vTexCoord).rgb * 2.0 - 1.0;
+        if (normalFlipY > 0.5) {
+            nm.y = -nm.y;
+        }
+        nm.xy *= max(normalScale, 0.0);
+        mat3 tbn = mat3(normalize(vTangent), normalize(vBitangent), N);
+        N = normalize(tbn * nm);
+    }
+
     vec3 V = normalize(viewPos - fragPos);
     vec3 L = normalize(lightPos - fragPos);
     vec3 H = normalize(V + L);
 
     float rough = clamp(roughness, 0.05, 1.0);
     float metal = clamp(metallic, 0.0, 1.0);
+
+    // glTF 约定：G 通道为粗糙度、B 通道为金属度，并与材质标量因子相乘
+    if (metalRoughMapEnabled > 0.5) {
+        vec2 mr = texture(metalRoughMap, vTexCoord).gb;
+        rough = clamp(roughness * mr.x, 0.05, 1.0);
+        metal = clamp(metallic * mr.y, 0.0, 1.0);
+    }
 
     vec4 texel = resolveTexel(vTexCoord, opacity, alphaMode, alphaCutoff);
     vec3 baseColor = diffuse * texel.rgb;

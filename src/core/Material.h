@@ -114,6 +114,17 @@ struct Material {
 
   /// @brief 遮罩模式的丢弃阈值（仅 alphaMode == 1 使用）
   float alphaCutoff = 0.5f;
+
+  /// @brief 法线贴图强度（仅 PBR 模式且存在法线贴图时生效）
+  ///
+  /// 1 为原始强度，0 相当于忽略贴图；大于 1 可强化表面起伏。
+  float normalScale = 1.0f;
+
+  /// @brief 法线贴图 Y 方向翻转（DirectX 约定贴图需要开启）
+  ///
+  /// glTF/OpenGL 约定的法线图 Y 向上，DirectX 约定 Y 向下；
+  /// 贴图来自 DirectX 工具链时开启此开关，否则凹凸会相反。
+  bool normalFlipY = false;
 };
 
 #endif  // MODELVIEWER_SRC_CORE_MATERIAL_H_

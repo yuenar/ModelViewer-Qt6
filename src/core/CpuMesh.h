@@ -16,6 +16,7 @@
 #define MODELVIEWER_SRC_CORE_CPUMESH_H_
 
 #include <QVector3D>
+#include <QVector4D>
 #include <QVector2D>
 #include <QString>
 #include <QVector>
@@ -55,6 +56,12 @@ struct CpuMesh {
     /// UV 坐标用于纹理映射，U 对应水平方向，V 对应垂直方向。
     /// 坐标范围通常为 [0, 1]，原点 (0,0) 在纹理左下角。
     QVector2D texCoord;
+
+    /// @brief 切线（xyz 为切线方向，w 为副切线手性 ±1）
+    ///
+    /// 用于切线空间法线贴图。Assimp 可直接给出；缺失时由加载器按 UV
+    /// 推导，退化（无 UV/零面积）时保留 (0,0,0,1)，由着色器回退处理。
+    QVector4D tangent{0.0f, 0.0f, 0.0f, 1.0f};
   };
 
   /// @brief 骨骼蒙皮权重（每顶点最多 4 根骨骼）
@@ -90,6 +97,12 @@ struct CpuMesh {
   /// @brief 漫反射贴图（来自模型材质，可为空）
   QImage diffuseTexture;
 
+  /// @brief 切线空间法线贴图（来自模型材质，可为空）
+  QImage normalTexture;
+
+  /// @brief 金属度-粗糙度贴图（glTF 约定：G 通道粗糙度，B 通道金属度）
+  QImage metallicRoughnessTexture;
+
   // ── 透明度（来自材质，见 Material::alphaMode）─────────────
   /// @brief 不透明度（1 完全不透明）
   float opacity = 1.0f;
@@ -99,6 +112,13 @@ struct CpuMesh {
 
   /// @brief 遮罩模式的丢弃阈值
   float alphaCutoff = 0.5f;
+
+  // ── PBR 标量因子（来自材质，用作贴图的乘数）──────────────
+  /// @brief 金属度因子（glTF metallicFactor，缺省 0）
+  float metallic = 0.0f;
+
+  /// @brief 粗糙度因子（glTF roughnessFactor，缺省 0.5）
+  float roughness = 0.5f;
 
   // ── 动画节点链（用于按节点动画重新计算世界变换）─────────────
   /// @brief 网格所属节点名称

@@ -56,6 +56,10 @@ struct alignas(16) MaterialUBOData {
   float alphaMode;    ///< 0 不透明 / 1 遮罩 / 2 混合
   float alphaCutoff;  ///< 遮罩阈值
   float padding0;
+  float normalMapEnabled;    ///< 1 使用法线贴图
+  float normalFlipY;         ///< 1 翻转法线贴图 Y
+  float normalScale;         ///< 法线贴图强度
+  float metalRoughMapEnabled;///< 1 使用金属度-粗糙度贴图（G=粗糙，B=金属）
 };
 
 /// @brief 渐变背景统一缓冲区
@@ -224,6 +228,24 @@ class RhiRenderer {
     return m_meshTextureSlot.value(meshIndex, 0);
   }
 
+  /// @brief 指定对象是否带法线贴图（决定 PBR 是否启用 TBN 采样）
+  bool meshHasNormalTexture(int meshIndex) const {
+    const int slot = m_meshTextureSlot.value(meshIndex, 0);
+    if (slot <= 0 || slot >= m_textureSlots.size()) {
+      return false;
+    }
+    return m_textureSlots[slot].normalTexture != nullptr;
+  }
+
+  /// @brief 指定对象是否带金属度-粗糙度贴图
+  bool meshHasMetalRoughTexture(int meshIndex) const {
+    const int slot = m_meshTextureSlot.value(meshIndex, 0);
+    if (slot <= 0 || slot >= m_textureSlots.size()) {
+      return false;
+    }
+    return m_textureSlots[slot].metalRoughTexture != nullptr;
+  }
+
   /// @brief 后处理开关（FXAA / 深度 AO / 色调映射）
   ///
   /// 开启后场景先渲染到离屏纹理，再通过全屏后处理通道输出。
@@ -297,9 +319,14 @@ class RhiRenderer {
   void updatePostState();
 
   // ── 逐对象贴图 ────────────────────────────────────────────
-  /// @brief 单个贴图槽：纹理 + 采样器（槽 0 保留给回退贴图，不在此表）
+  /// @brief 单个贴图槽：漫反射 + 法线 + 金属粗糙度，共用过滤设置
+  ///
+  /// 槽 0 保留给回退贴图，不在此表；法线/金属粗糙度贴图缺失时槽内为
+  /// nullptr，绘制时回退到全局中性贴图。
   struct TextureSlot {
     QRhiTexture* texture = nullptr;
+    QRhiTexture* normalTexture = nullptr;
+    QRhiTexture* metalRoughTexture = nullptr;
     QRhiSampler* sampler = nullptr;
   };
 
@@ -317,7 +344,12 @@ class RhiRenderer {
   /// @brief 创建一个带贴图的 SRB 变体
   QRhiShaderResourceBindings* createTexturedSrb(TexturedSrbKind kind,
                                                 QRhiTexture* texture,
+                                                QRhiTexture* normalTexture,
+                                                QRhiTexture* metalRoughTexture,
                                                 QRhiSampler* sampler);
+  /// @brief 创建纹理并按需生成 mip 链后上传（加载期一次性）
+  QRhiTexture* createTextureWithMips(QRhiResourceUpdateBatch* batch,
+                                     const QImage& image);
   /// @brief 为所有已存在的贴图槽建立三类 SRB 变体
   void buildTextureSrbVariants();
   /// @brief 释放贴图槽与全部 SRB 变体
@@ -415,6 +447,10 @@ class RhiRenderer {
   QImage m_diffuseImage;
   bool m_diffuseDirty = false;
   bool m_diffuseUploadPending = false;
+  /// @brief 中性回退贴图：法线 (0.5,0.5,1) 与金属粗糙度 (1,1,1)
+  QRhiTexture* m_defaultNormalTexture = nullptr;
+  QRhiTexture* m_defaultMetalRoughTexture = nullptr;
+  bool m_defaultAuxUploadPending = false;
 
   // ── 逐对象贴图 ────────────────────────────────────────────
   QVector<TextureSlot> m_textureSlots;      ///< 索引即槽号，0 为占位（回退）

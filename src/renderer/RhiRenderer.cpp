@@ -136,6 +136,7 @@ QRhiVertexInputLayout RhiRenderer::meshInputLayout() {
         {0, 0, QRhiVertexInputAttribute::Float3, 0},
         {0, 1, QRhiVertexInputAttribute::Float3, 12},
         {0, 2, QRhiVertexInputAttribute::Float2, 24},
+        {0, 5, QRhiVertexInputAttribute::Float4, 32},
         {1, 3, QRhiVertexInputAttribute::UInt4, 0},
         {1, 4, QRhiVertexInputAttribute::Float4, 16},
     });
@@ -424,15 +425,30 @@ void RhiRenderer::createDiffuseTexture() {
                                          QRhiSampler::Repeat);
     m_diffuseSampler->create();
 
+    // 中性回退贴图：无法线贴图时取 (0.5,0.5,1)（切线空间法线朝外），
+    // 无金属粗糙度贴图时取 (1,1,1)（因子原样生效）。
+    m_defaultNormalTexture = m_rhi->newTexture(
+        QRhiTexture::RGBA8, QSize(1, 1), 1);
+    m_defaultMetalRoughTexture = m_rhi->newTexture(
+        QRhiTexture::RGBA8, QSize(1, 1), 1);
+    m_defaultNormalTexture->create();
+    m_defaultMetalRoughTexture->create();
+    m_defaultAuxUploadPending = true;
+
     m_diffuseUploadPending = true;
 }
 
 void RhiRenderer::destroyDiffuseTexture() {
     delete m_diffuseSampler;
     delete m_diffuseTexture;
+    delete m_defaultNormalTexture;
+    delete m_defaultMetalRoughTexture;
     m_diffuseSampler = nullptr;
     m_diffuseTexture = nullptr;
+    m_defaultNormalTexture = nullptr;
+    m_defaultMetalRoughTexture = nullptr;
     m_diffuseUploadPending = false;
+    m_defaultAuxUploadPending = false;
 }
 
 void RhiRenderer::setDiffuseTexture(const QImage& image) {
@@ -459,10 +475,73 @@ quint64 RhiRenderer::imageKey(const QImage& image) {
     return quint64(key) ? quint64(key) : quint64(1);
 }
 
+QRhiTexture* RhiRenderer::createTextureWithMips(
+    QRhiResourceUpdateBatch* batch, const QImage& image) {
+    if (!m_rhi || image.isNull()) {
+        return nullptr;
+    }
+    const QImage rgba = (image.format() == QImage::Format_RGBA8888)
+                            ? image
+                            : image.convertToFormat(QImage::Format_RGBA8888);
+
+    int mipLevels = QRhi::mipLevelsForSize(rgba.size());
+    QRhiTexture* texture = m_rhi->newTexture(QRhiTexture::RGBA8, rgba.size(),
+                                             mipLevels, QRhiTexture::MipMapped);
+    bool textureOk = texture->create();
+    if (!textureOk) {
+        // 某些后端不接受多级 mip 的采样纹理，降级为单级
+        delete texture;
+        mipLevels = 1;
+        texture = m_rhi->newTexture(QRhiTexture::RGBA8, rgba.size(), 1);
+        textureOk = texture->create();
+    }
+    if (!textureOk) {
+        delete texture;
+        return nullptr;
+    }
+    if (!batch) {
+        return texture;
+    }
+
+    if (mipLevels > 1) {
+        // Qt 6.11 的多级 mip 采样纹理在部分后端创建失败，
+        // 因此这里用 QImage 逐级降采样后分层上传（仅加载时一次）。
+        QVector<QRhiTextureUploadEntry> levels;
+        for (int level = 0; level < mipLevels; ++level) {
+            QImage levelImage = (level == 0)
+                                    ? rgba
+                                    : rgba.scaled(qMax(1, rgba.width() >> level),
+                                                  qMax(1, rgba.height() >> level),
+                                                  Qt::IgnoreAspectRatio,
+                                                  Qt::SmoothTransformation);
+            levels.append(QRhiTextureUploadEntry(
+                0, level, QRhiTextureSubresourceUploadDescription(levelImage)));
+        }
+        QRhiTextureUploadDescription desc;
+        desc.setEntries(levels.cbegin(), levels.cend());
+        batch->uploadTexture(texture, desc);
+    } else {
+        batch->uploadTexture(texture, rgba);
+    }
+    return texture;
+}
+
 QRhiShaderResourceBindings* RhiRenderer::createTexturedSrb(TexturedSrbKind kind,
                                                            QRhiTexture* texture,
+                                                           QRhiTexture* normalTexture,
+                                                           QRhiTexture* metalRoughTexture,
                                                            QRhiSampler* sampler) {
-    if (!texture || !sampler || !m_rhi) {
+    if (!sampler || !m_rhi) {
+        return nullptr;
+    }
+    // 缺省通道回退到全局中性贴图，保证着色器始终能取到采样器
+    QRhiTexture* diffuseTex = texture ? texture : m_diffuseTexture;
+    QRhiTexture* normalTex = normalTexture ? normalTexture
+                                           : m_defaultNormalTexture;
+    QRhiTexture* metalRoughTex = metalRoughTexture
+                                     ? metalRoughTexture
+                                     : m_defaultMetalRoughTexture;
+    if (!diffuseTex || !normalTex || !metalRoughTex) {
         return nullptr;
     }
 
@@ -488,10 +567,14 @@ QRhiShaderResourceBindings* RhiRenderer::createTexturedSrb(TexturedSrbKind kind,
     }
 
     bindings.append(QRhiShaderResourceBinding::sampledTexture(
-        3, QRhiShaderResourceBinding::FragmentStage, texture, sampler));
+        3, QRhiShaderResourceBinding::FragmentStage, diffuseTex, sampler));
     bindings.append(QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
         4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
         sizeof(SkinUBOData)));
+    bindings.append(QRhiShaderResourceBinding::sampledTexture(
+        5, QRhiShaderResourceBinding::FragmentStage, normalTex, sampler));
+    bindings.append(QRhiShaderResourceBinding::sampledTexture(
+        6, QRhiShaderResourceBinding::FragmentStage, metalRoughTex, sampler));
 
     auto* srb = m_rhi->newShaderResourceBindings();
     srb->setBindings(bindings.cbegin(), bindings.cend());
@@ -519,64 +602,43 @@ void RhiRenderer::rebuildTextureSlots(QRhiResourceUpdateBatch* batch,
         if (!mesh) {
             continue;
         }
-        const QImage image = mesh->cpuMesh().diffuseTexture;
-        if (image.isNull()) {
+        const QImage diffuse = mesh->cpuMesh().diffuseTexture;
+        const QImage normal = mesh->cpuMesh().normalTexture;
+        const QImage metalRough = mesh->cpuMesh().metallicRoughnessTexture;
+        if (diffuse.isNull() && normal.isNull() && metalRough.isNull()) {
             continue;
         }
 
-        const quint64 key = imageKey(image);
+        // 三类贴图共同决定槽位：同一组内容共享纹理与 SRB
+        quint64 key = imageKey(diffuse);
+        key = (key ^ imageKey(normal)) * 1099511628211ull;
+        key = (key ^ imageKey(metalRough)) * 1099511628211ull;
+        if (key == 0) {
+            key = 1;
+        }
+
         int slot = m_textureSlotByKey.value(key, 0);
         if (slot == 0) {
             if (m_textureSlots.size() >= kMaxTextureSlots) {
                 continue;
             }
-            const QImage rgba = (image.format() == QImage::Format_RGBA8888)
-                                    ? image
-                                    : image.convertToFormat(QImage::Format_RGBA8888);
             TextureSlot entry;
-            int mipLevels = QRhi::mipLevelsForSize(rgba.size());
-            entry.texture = m_rhi->newTexture(QRhiTexture::RGBA8, rgba.size(),
-                                              mipLevels, QRhiTexture::MipMapped);
-            bool textureOk = entry.texture->create();
-            if (!textureOk) {
-                // 某些后端不接受多级 mip 的采样纹理，降级为单级
-                delete entry.texture;
-                mipLevels = 1;
-                entry.texture = m_rhi->newTexture(QRhiTexture::RGBA8, rgba.size(), 1);
-                textureOk = entry.texture->create();
-            }
             entry.sampler = m_rhi->newSampler(
                 QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear,
                 QRhiSampler::Repeat, QRhiSampler::Repeat);
-
-            if (!textureOk || !entry.sampler->create()) {
-                qWarning() << "Failed to create texture slot for mesh" << i
-                           << rgba.size();
+            if (!entry.sampler->create()) {
+                qWarning() << "Failed to create sampler for texture slot";
                 delete entry.sampler;
-                delete entry.texture;
                 continue;
             }
-            if (batch) {
-                if (mipLevels > 1) {
-                    // Qt 6.11 的多级 mip 采样纹理在部分后端创建失败，
-                    // 因此这里用 QImage 逐级降采样后分层上传（仅加载时一次）。
-                    QVector<QRhiTextureUploadEntry> levels;
-                    for (int level = 0; level < mipLevels; ++level) {
-                        QImage levelImage = (level == 0)
-                                                ? rgba
-                                                : rgba.scaled(qMax(1, rgba.width() >> level),
-                                                              qMax(1, rgba.height() >> level),
-                                                              Qt::IgnoreAspectRatio,
-                                                              Qt::SmoothTransformation);
-                        levels.append(QRhiTextureUploadEntry(
-                            0, level, QRhiTextureSubresourceUploadDescription(levelImage)));
-                    }
-                    QRhiTextureUploadDescription desc;
-                    desc.setEntries(levels.cbegin(), levels.cend());
-                    batch->uploadTexture(entry.texture, desc);
-                } else {
-                    batch->uploadTexture(entry.texture, rgba);
-                }
+            entry.texture = createTextureWithMips(batch, diffuse);
+            entry.normalTexture = createTextureWithMips(batch, normal);
+            entry.metalRoughTexture = createTextureWithMips(batch, metalRough);
+            if (!entry.texture && !entry.normalTexture &&
+                !entry.metalRoughTexture) {
+                qWarning() << "Failed to create texture slot for mesh" << i;
+                delete entry.sampler;
+                continue;
             }
 
             m_textureSlots.append(entry);
@@ -614,6 +676,8 @@ void RhiRenderer::buildTextureSrbVariants() {
         for (int slot = 1; slot < m_textureSlots.size(); ++slot) {
             variants[slot] = createTexturedSrb(
                 static_cast<TexturedSrbKind>(kind), m_textureSlots[slot].texture,
+                m_textureSlots[slot].normalTexture,
+                m_textureSlots[slot].metalRoughTexture,
                 m_textureSlots[slot].sampler);
         }
     }
@@ -627,6 +691,8 @@ void RhiRenderer::destroyTextureSlots() {
     for (const TextureSlot& slot : m_textureSlots) {
         delete slot.sampler;
         delete slot.texture;
+        delete slot.normalTexture;
+        delete slot.metalRoughTexture;
     }
     m_textureSlots.clear();
     m_textureSlotByKey.clear();
@@ -910,6 +976,12 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
                 4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
                 sizeof(SkinUBOData)),
+            QRhiShaderResourceBinding::sampledTexture(
+                5, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultNormalTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                6, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultMetalRoughTexture, m_diffuseSampler),
     });
     m_phongSrb->create();
 
@@ -982,6 +1054,12 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
                 4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
                 sizeof(SkinUBOData)),
+            QRhiShaderResourceBinding::sampledTexture(
+                5, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultNormalTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                6, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultMetalRoughTexture, m_diffuseSampler),
     });
     m_flatSrb->create();
 
@@ -1008,6 +1086,12 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
                 4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
                 sizeof(SkinUBOData)),
+            QRhiShaderResourceBinding::sampledTexture(
+                5, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultNormalTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                6, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultMetalRoughTexture, m_diffuseSampler),
     });
     m_pbrSrb->create();
 
@@ -1102,6 +1186,12 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
                 4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
                 sizeof(SkinUBOData)),
+            QRhiShaderResourceBinding::sampledTexture(
+                5, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultNormalTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                6, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultMetalRoughTexture, m_diffuseSampler),
         });
         m_shadowedPhongSrb->create();
 
@@ -1170,6 +1260,12 @@ void RhiRenderer::buildAllPipelines() {
             QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
                 4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
                 sizeof(SkinUBOData)),
+            QRhiShaderResourceBinding::sampledTexture(
+                5, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultNormalTexture, m_diffuseSampler),
+            QRhiShaderResourceBinding::sampledTexture(
+                6, QRhiShaderResourceBinding::FragmentStage,
+                m_defaultMetalRoughTexture, m_diffuseSampler),
         QRhiShaderResourceBinding::uniformBuffer(2, QRhiShaderResourceBinding::FragmentStage,
                                                  m_clipUBO),
     });
@@ -1997,6 +2093,8 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         destroyPipelines();
         createDiffuseTexture();
         buildAllPipelines();
+        // 回退贴图已重建：重刷贴图槽变体，避免其继续引用旧纹理
+        buildTextureSrbVariants();
         m_diffuseDirty = false;
     }
 
@@ -2199,7 +2297,9 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
             continue;
         }
         const Material& meshMaterial = meshes[i]->material();
-        const float values[15] = {
+        const bool hasNormalMap = meshHasNormalTexture(i);
+        const bool hasMetalRoughMap = meshHasMetalRoughTexture(i);
+        const float values[19] = {
             meshMaterial.ambient.x(), meshMaterial.ambient.y(),
             meshMaterial.ambient.z(), meshMaterial.diffuse.x(),
             meshMaterial.diffuse.y(), meshMaterial.diffuse.z(),
@@ -2207,7 +2307,9 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
             meshMaterial.specular.z(), meshMaterial.shininess,
             meshMaterial.metallic, meshMaterial.roughness,
             meshMaterial.opacity, float(meshMaterial.alphaMode),
-            meshMaterial.alphaCutoff};
+            meshMaterial.alphaCutoff, float(hasNormalMap ? 1 : 0),
+            float(hasMetalRoughMap ? 1 : 0), meshMaterial.normalScale,
+            meshMaterial.normalFlipY ? 1.0f : 0.0f};
         const quint64 hash =
             qHash(QByteArray(reinterpret_cast<const char*>(values),
                              sizeof(values)));
@@ -2233,6 +2335,10 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         data.opacity = meshMaterial.opacity;
         data.alphaMode = float(meshMaterial.alphaMode);
         data.alphaCutoff = meshMaterial.alphaCutoff;
+        data.normalMapEnabled = hasNormalMap ? 1.0f : 0.0f;
+        data.normalFlipY = meshMaterial.normalFlipY ? 1.0f : 0.0f;
+        data.normalScale = meshMaterial.normalScale;
+        data.metalRoughMapEnabled = hasMetalRoughMap ? 1.0f : 0.0f;
         std::memcpy(data.ambient, &meshMaterial.ambient, sizeof(float) * 3);
         std::memcpy(data.diffuse, &meshMaterial.diffuse, sizeof(float) * 3);
         std::memcpy(data.specular, &meshMaterial.specular, sizeof(float) * 3);
@@ -2258,6 +2364,17 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         }
         updates->uploadTexture(m_diffuseTexture, image);
         m_diffuseUploadPending = false;
+    }
+
+    if (m_defaultAuxUploadPending && m_defaultNormalTexture &&
+        m_defaultMetalRoughTexture) {
+        QImage normalImage(1, 1, QImage::Format_RGBA8888);
+        normalImage.setPixel(0, 0, qRgba(128, 128, 255, 255));
+        QImage metalRoughImage(1, 1, QImage::Format_RGBA8888);
+        metalRoughImage.fill(Qt::white);
+        updates->uploadTexture(m_defaultNormalTexture, normalImage);
+        updates->uploadTexture(m_defaultMetalRoughTexture, metalRoughImage);
+        m_defaultAuxUploadPending = false;
     }
 
     updates->updateDynamicBuffer(m_bgUBO, 0, sizeof(bgData), &bgData);
