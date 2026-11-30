@@ -22,6 +22,7 @@
 #include <QVector>
 #include "../core/CpuMesh.h"
 #include "../core/Material.h"
+#include "../core/TriangleBvh.h"
 
 class BufferPool;
 
@@ -168,6 +169,10 @@ class RhiMesh {
   /// @brief 复制该对象（共享原始几何，独立的 GPU 资源与变换）
   RhiMesh* clone() const;
 
+  /// @brief BVH 加速的射线拾取，返回最近命中距离；未命中返回 maxT
+  float intersectRay(const QVector3D& origin, const QVector3D& direction,
+                     float maxT);
+
   void setMaterial(const Material& material) { m_material = material; }
   const Material& material() const { return m_material; }
 
@@ -207,6 +212,8 @@ class RhiMesh {
 
   CpuMesh m_baseData;   ///< 未变换的原始数据
   CpuMesh m_cpuData;    ///< 当前（已变换）数据
+  TriangleBvh m_bvh;    ///< 拾取加速结构（几何变化后惰性重建）
+  bool m_bvhDirty = true;
   QVector<quint32> m_lineIndices;
   QVector<quint32> m_lodIndices[kLodLevelCount];
   QVector<LineVertex> m_vertexNormalLines;

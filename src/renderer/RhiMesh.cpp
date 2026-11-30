@@ -84,6 +84,18 @@ RhiMesh* RhiMesh::clone() const {
     return copy;
 }
 
+float RhiMesh::intersectRay(const QVector3D& origin,
+                            const QVector3D& direction, float maxT) {
+    if (m_bvhDirty) {
+        m_bvh.build(m_cpuData);
+        m_bvhDirty = false;
+    }
+    if (m_bvh.isEmpty()) {
+        return maxT;
+    }
+    return m_bvh.intersect(m_cpuData, origin, direction, maxT);
+}
+
 void RhiMesh::initSkinData(const CpuMesh& cpu) {
     m_skinned = cpu.isSkinned();
     if (!m_skinned) {
@@ -215,6 +227,7 @@ void RhiMesh::syncCpuSkinFromBones() {
 
 void RhiMesh::rebuildCpuData(bool updateDerived) {
     m_cpuData.vertices = m_baseData.vertices;
+    m_bvhDirty = true;
 
     if (m_skinned) {
         skinVertices();

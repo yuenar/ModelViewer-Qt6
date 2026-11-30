@@ -1228,44 +1228,11 @@ int RhiWidget::pickMesh(const QPoint& pos) const {
             continue;
         }
 
-        const int triangleCount = cpu.indices.size() / 3;
-        for (int tri = 0; tri < triangleCount; ++tri) {
-            const quint32 i0 = cpu.indices[tri * 3 + 0];
-            const quint32 i1 = cpu.indices[tri * 3 + 1];
-            const quint32 i2 = cpu.indices[tri * 3 + 2];
-            if (i0 >= static_cast<quint32>(cpu.vertices.size()) ||
-                i1 >= static_cast<quint32>(cpu.vertices.size()) ||
-                i2 >= static_cast<quint32>(cpu.vertices.size())) {
-                continue;
-            }
-
-            const QVector3D& v0 = cpu.vertices[i0].position;
-            const QVector3D& v1 = cpu.vertices[i1].position;
-            const QVector3D& v2 = cpu.vertices[i2].position;
-
-            const QVector3D edge1 = v1 - v0;
-            const QVector3D edge2 = v2 - v0;
-            const QVector3D h = QVector3D::crossProduct(direction, edge2);
-            const float a = QVector3D::dotProduct(edge1, h);
-            if (qAbs(a) < 1e-7f) {
-                continue;
-            }
-            const float invA = 1.0f / a;
-            const QVector3D s = nearPoint - v0;
-            const float u = invA * QVector3D::dotProduct(s, h);
-            if (u < 0.0f || u > 1.0f) {
-                continue;
-            }
-            const QVector3D q = QVector3D::crossProduct(s, edge1);
-            const float v = invA * QVector3D::dotProduct(direction, q);
-            if (v < 0.0f || u + v > 1.0f) {
-                continue;
-            }
-            const float t = invA * QVector3D::dotProduct(edge2, q);
-            if (t > 1e-4f && t < bestT) {
-                bestT = t;
-                bestIndex = meshIndex;
-            }
+        // BVH 加速：先粗略判断包围盒，再在树内做三角形精确求交
+        const float t = mesh->intersectRay(nearPoint, direction, bestT);
+        if (t < bestT) {
+            bestT = t;
+            bestIndex = meshIndex;
         }
     }
 
