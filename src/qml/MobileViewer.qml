@@ -295,6 +295,26 @@ ApplicationWindow {
                 onClicked: menuDrawer.closeAnd(
                                () => ViewerBridge.saveDiagnosticsReport())
             }
+
+            ItemDelegate {
+                width: parent.width
+                text: qsTr("四视角拼图")
+                icon.source: "qrc:/icons/fit-all.png"
+                icon.width: 24
+                icon.height: 24
+                onClicked: menuDrawer.closeAnd(
+                               () => ViewerBridge.saveFourViewCollage())
+            }
+
+            ItemDelegate {
+                width: parent.width
+                text: qsTr("分享最近导出")
+                icon.source: "qrc:/icons/export.png"
+                icon.width: 24
+                icon.height: 24
+                onClicked: menuDrawer.closeAnd(
+                               () => ViewerBridge.shareLastExport())
+            }
         }
     }
 

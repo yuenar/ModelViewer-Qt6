@@ -157,6 +157,10 @@ class MobileViewerBridge : public QObject {
   Q_INVOKABLE bool exportGLB();
   /// @brief 导出诊断报告（日志 + 环境 + 场景统计），成功发出 exportSaved
   Q_INVOKABLE bool saveDiagnosticsReport();
+  /// @brief 依次抓取前/侧/顶/等轴测四视图并合成 2x2 拼图
+  Q_INVOKABLE void saveFourViewCollage();
+  /// @brief 调用系统分享面板分享最近一次导出的文件
+  Q_INVOKABLE bool shareLastExport();
 
   // 对象
   QStringList meshNames() const;
@@ -332,6 +336,13 @@ class MobileViewerBridge : public QObject {
   bool m_uploadResetRequested = false;
   bool m_screenshotRequested = false;
   QString m_statsText;
+  QString m_lastExportPath;
+  QString m_lastExportMime;
+
+  // 四视图拼图状态（截图异步交付，逐张推进）
+  bool m_collageActive = false;
+  int m_collageIndex = 0;
+  QVector<QImage> m_collageFrames;
 
   // ── 动画（GUI 线程；逻辑与 RhiWidget 保持一致）──────────────────
   QVector<AnimationClip> m_animationClips;

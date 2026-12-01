@@ -21,6 +21,7 @@
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QImage>
+#include <QPainter>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QtConcurrent/QtConcurrentRun>
@@ -31,6 +32,7 @@
 #include "../loader/ModelExporter.h"
 #include "../loader/ModelLoader.h"
 #include "../renderer/RhiMesh.h"
+#include "MobileShare.h"
 
 namespace {
 
@@ -1019,14 +1021,91 @@ void MobileViewerBridge::saveScreenshot() {
 void MobileViewerBridge::saveScreenshotToFile(QImage image) {
   if (image.isNull()) {
     emit screenshotFailed(QStringLiteral("帧抓取失败"));
+    m_collageActive = false;
+    m_collageFrames.clear();
     return;
   }
+
+  // ── 四视图拼图：逐张收集，最后合成 2x2 ──────────────────────
+  if (m_collageActive) {
+    static const int kPresets[] = {0, 2, 4, 6};
+    m_collageFrames.append(image);
+    ++m_collageIndex;
+    if (m_collageIndex < 4) {
+      applyViewPreset(kPresets[m_collageIndex]);
+      m_screenshotRequested = true;
+      requestFrame();
+      return;
+    }
+
+    const QImage& first = m_collageFrames.first();
+    const int w = first.width();
+    const int h = first.height();
+    QImage collage(w * 2, h * 2, QImage::Format_RGB32);
+    collage.fill(Qt::black);
+    QPainter painter(&collage);
+    for (int i = 0; i < m_collageFrames.size() && i < 4; ++i) {
+      painter.drawImage(QPoint((i % 2) * w, (i / 2) * h), m_collageFrames[i]);
+    }
+    painter.end();
+
+    m_collageActive = false;
+    m_collageFrames.clear();
+    m_collageIndex = 0;
+
+    const QString path = resolveScreenshotPath();
+    if (path.isEmpty() || !collage.save(path, "png")) {
+      emit screenshotFailed(QStringLiteral("无法写入拼图文件"));
+      return;
+    }
+    m_lastExportPath = path;
+    m_lastExportMime = QStringLiteral("image/png");
+    emit screenshotSaved(path);
+    return;
+  }
+
   const QString path = resolveScreenshotPath();
   if (path.isEmpty() || !image.save(path, "png")) {
     emit screenshotFailed(QStringLiteral("无法写入截图文件"));
     return;
   }
+  m_lastExportPath = path;
+  m_lastExportMime = QStringLiteral("image/png");
   emit screenshotSaved(path);
+}
+
+void MobileViewerBridge::saveFourViewCollage() {
+  if (m_meshes.isEmpty()) {
+    emit screenshotFailed(QStringLiteral("当前没有可截图的场景"));
+    return;
+  }
+  if (m_collageActive) {
+    return;
+  }
+  m_collageActive = true;
+  m_collageIndex = 0;
+  m_collageFrames.clear();
+  applyViewPreset(0);
+  m_screenshotRequested = true;
+  requestFrame();
+}
+
+bool MobileViewerBridge::shareLastExport() {
+  if (m_lastExportPath.isEmpty() ||
+      !QFileInfo::exists(m_lastExportPath)) {
+    emit exportFailed(QStringLiteral("没有可分享的文件，请先导出"));
+    return false;
+  }
+  QString error;
+  const QString mime = m_lastExportMime.isEmpty()
+                           ? QStringLiteral("application/octet-stream")
+                           : m_lastExportMime;
+  if (!MobileShare::shareFile(m_lastExportPath, mime, &error)) {
+    emit exportFailed(error.isEmpty() ? QStringLiteral("分享失败") : error);
+    return false;
+  }
+  qInfo().noquote() << "Shared file:" << m_lastExportPath;
+  return true;
 }
 
 // ── [SG-sync] 渲染线程接口（GUI 线程在 synchronize 时阻塞）──────────
@@ -1098,6 +1177,8 @@ bool MobileViewerBridge::exportGLB() {
     return false;
   }
   qInfo().noquote() << "Mobile GLB exported:" << path;
+  m_lastExportPath = path;
+  m_lastExportMime = QStringLiteral("model/gltf-binary");
   emit exportSaved(path);
   return true;
 }
@@ -1151,6 +1232,8 @@ bool MobileViewerBridge::saveDiagnosticsReport() {
   }
   file.close();
   qInfo().noquote() << "Mobile diagnostics exported:" << path;
+  m_lastExportPath = path;
+  m_lastExportMime = QStringLiteral("text/plain");
   emit exportSaved(path);
   return true;
 }
