@@ -8,6 +8,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Drawer {
@@ -119,27 +120,187 @@ Drawer {
             SwitchDelegate {
                 Layout.fillWidth: true
                 text: qsTr("坐标轴")
+                checked: ViewerBridge.axisVisible
                 onToggled: ViewerBridge.setAxisVisible(checked)
             }
 
             SwitchDelegate {
                 Layout.fillWidth: true
                 text: qsTr("地面网格")
+                checked: ViewerBridge.gridVisible
                 onToggled: ViewerBridge.setGridVisible(checked)
             }
 
             SwitchDelegate {
                 Layout.fillWidth: true
                 text: qsTr("视锥剔除")
-                checked: true
+                checked: ViewerBridge.cullingEnabled
                 onToggled: ViewerBridge.setCullingEnabled(checked)
             }
 
             SwitchDelegate {
                 Layout.fillWidth: true
                 text: qsTr("距离 LOD")
-                checked: true
+                checked: ViewerBridge.lodEnabled
                 onToggled: ViewerBridge.setLodEnabled(checked)
+            }
+
+            Label {
+                Layout.topMargin: 16
+                Layout.leftMargin: 16
+                text: qsTr("材质与光照")
+                font.pixelSize: 12
+                font.bold: true
+                color: "#9aa0b0"
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                spacing: 12
+
+                Rectangle {
+                    width: 36
+                    height: 36
+                    radius: 6
+                    color: ViewerBridge.materialColor
+                    border.width: 1
+                    border.color: "#66ffffff"
+                }
+
+                Button {
+                    text: qsTr("选择材质颜色")
+                    onClicked: materialColorDialog.open()
+                }
+
+                Item { Layout.fillWidth: true }
+            }
+
+            Label {
+                Layout.leftMargin: 16
+                text: qsTr("金属度")
+                font.pixelSize: 12
+                color: "#9aa0b0"
+            }
+            Slider {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                from: 0.0
+                to: 1.0
+                value: ViewerBridge.metallic
+                onMoved: ViewerBridge.setMetallic(value)
+            }
+
+            Label {
+                Layout.leftMargin: 16
+                text: qsTr("粗糙度")
+                font.pixelSize: 12
+                color: "#9aa0b0"
+            }
+            Slider {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                from: 0.0
+                to: 1.0
+                value: ViewerBridge.roughness
+                onMoved: ViewerBridge.setRoughness(value)
+            }
+
+            Label {
+                Layout.leftMargin: 16
+                text: qsTr("不透明度")
+                font.pixelSize: 12
+                color: "#9aa0b0"
+            }
+            Slider {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                from: 0.05
+                to: 1.0
+                value: ViewerBridge.opacity
+                onMoved: ViewerBridge.setOpacity(value)
+            }
+
+            Label {
+                Layout.leftMargin: 16
+                text: qsTr("灯光强度")
+                font.pixelSize: 12
+                color: "#9aa0b0"
+            }
+            Slider {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                from: 0.0
+                to: 4.0
+                value: ViewerBridge.lightIntensity
+                onMoved: ViewerBridge.setLightIntensity(value)
+            }
+
+            Label {
+                Layout.topMargin: 16
+                Layout.leftMargin: 16
+                text: qsTr("后处理")
+                font.pixelSize: 12
+                font.bold: true
+                color: "#9aa0b0"
+            }
+
+            SwitchDelegate {
+                Layout.fillWidth: true
+                text: qsTr("FXAA")
+                checked: ViewerBridge.fxaaEnabled
+                onToggled: ViewerBridge.setFxaaEnabled(checked)
+            }
+
+            SwitchDelegate {
+                Layout.fillWidth: true
+                text: qsTr("深度 AO")
+                checked: ViewerBridge.aoEnabled
+                onToggled: ViewerBridge.setAoEnabled(checked)
+            }
+
+            SwitchDelegate {
+                Layout.fillWidth: true
+                text: qsTr("色调映射 (ACES)")
+                checked: ViewerBridge.toneMappingEnabled
+                onToggled: ViewerBridge.setToneMappingEnabled(checked)
+            }
+
+            Slider {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                from: 0.05
+                to: 8.0
+                enabled: ViewerBridge.toneMappingEnabled
+                value: ViewerBridge.exposure
+                onMoved: ViewerBridge.setExposure(value)
+            }
+
+            SwitchDelegate {
+                Layout.fillWidth: true
+                text: qsTr("泛光 Bloom")
+                checked: ViewerBridge.bloomEnabled
+                onToggled: ViewerBridge.setBloomEnabled(checked)
+            }
+
+            SwitchDelegate {
+                Layout.fillWidth: true
+                text: qsTr("暗角 Vignette")
+                checked: ViewerBridge.vignetteEnabled
+                onToggled: ViewerBridge.setVignetteEnabled(checked)
+            }
+
+            SwitchDelegate {
+                Layout.fillWidth: true
+                text: qsTr("深度描边")
+                checked: ViewerBridge.outlineEnabled
+                onToggled: ViewerBridge.setOutlineEnabled(checked)
             }
 
             Label {
@@ -157,7 +318,7 @@ Drawer {
                 Layout.rightMargin: 16
                 from: 0.02
                 to: 0.6
-                value: 0.15
+                value: ViewerBridge.normalLength
                 onMoved: ViewerBridge.setNormalLength(value)
             }
 
@@ -166,5 +327,12 @@ Drawer {
                 Layout.preferredHeight: 24
             }
         }
+    }
+
+    ColorDialog {
+        id: materialColorDialog
+        title: qsTr("材质颜色")
+        selectedColor: ViewerBridge.materialColor
+        onAccepted: ViewerBridge.setMaterialColor(selectedColor)
     }
 }

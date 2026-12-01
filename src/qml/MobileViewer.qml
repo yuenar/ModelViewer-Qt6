@@ -228,6 +228,16 @@ ApplicationWindow {
 
             ItemDelegate {
                 width: parent.width
+                text: qsTr("场景对象")
+                icon.source: "qrc:/icons/section.png"
+                icon.width: 24
+                icon.height: 24
+                onClicked: menuDrawer.runAfterClose(
+                               () => sceneDrawer.open())
+            }
+
+            ItemDelegate {
+                width: parent.width
                 text: qsTr("适配视图")
                 icon.source: "qrc:/icons/fit-all.png"
                 icon.width: 24
@@ -261,6 +271,77 @@ ApplicationWindow {
                 icon.height: 24
                 onClicked: menuDrawer.closeAnd(
                                () => ViewerBridge.saveScreenshot())
+            }
+
+            ItemDelegate {
+                width: parent.width
+                text: qsTr("导出 GLB")
+                icon.source: "qrc:/icons/export.png"
+                icon.width: 24
+                icon.height: 24
+                onClicked: menuDrawer.closeAnd(
+                               () => ViewerBridge.exportGLB())
+            }
+
+            ItemDelegate {
+                width: parent.width
+                text: qsTr("导出诊断报告")
+                icon.source: "qrc:/icons/section.png"
+                icon.width: 24
+                icon.height: 24
+                onClicked: menuDrawer.closeAnd(
+                               () => ViewerBridge.saveDiagnosticsReport())
+            }
+        }
+    }
+
+    // ── 场景对象列表（点选后高亮对应网格）─────────────────────────
+    Drawer {
+        id: sceneDrawer
+        edge: Qt.RightEdge
+        width: Math.min(root.width * 0.78, 320)
+
+        Column {
+            anchors.fill: parent
+            anchors.topMargin: SafeArea.margins.top
+            anchors.bottomMargin: SafeArea.margins.bottom
+
+            Label {
+                width: parent.width
+                height: 52
+                leftPadding: 16
+                text: qsTr("场景对象")
+                font.pixelSize: 16
+                font.bold: true
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: "#33ffffff"
+            }
+
+            ListView {
+                width: parent.width
+                height: parent.height - 53
+                clip: true
+                model: {
+                    ViewerBridge.meshCount
+                    return ViewerBridge.meshNames()
+                }
+
+                delegate: ItemDelegate {
+                    required property int index
+                    required property string modelData
+                    width: ListView.view.width
+                    text: modelData
+                    highlighted: index === ViewerBridge.selectedMesh
+                    onClicked: {
+                        ViewerBridge.selectMesh(index)
+                        sceneDrawer.close()
+                    }
+                }
             }
         }
     }
@@ -325,6 +406,12 @@ ApplicationWindow {
             banner.show(qsTr("截图已保存: ") + path)
         }
         function onScreenshotFailed(message) {
+            banner.show(message)
+        }
+        function onExportSaved(path) {
+            banner.show(qsTr("已导出: ") + path)
+        }
+        function onExportFailed(message) {
             banner.show(message)
         }
         function onSelectionChanged(index) {

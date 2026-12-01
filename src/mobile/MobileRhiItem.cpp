@@ -152,6 +152,13 @@ void MobileRhiItemRenderer::synchronize(QQuickRhiItem* item) {
   m_renderer->setSelectedMesh(m_bridge->selectedMesh());
   m_renderer->setBackgroundColors(m_bridge->backgroundTopColor(),
                                   m_bridge->backgroundBottomColor());
+  m_renderer->setPostProcessing(m_bridge->fxaaEnabled(),
+                                m_bridge->aoEnabled());
+  m_renderer->setToneMapping(m_bridge->toneMappingEnabled());
+  m_renderer->setExposure(float(m_bridge->exposure()));
+  m_renderer->setBloom(m_bridge->bloomEnabled());
+  m_renderer->setVignette(m_bridge->vignetteEnabled() ? 0.4f : 0.0f);
+  m_renderer->setOutline(m_bridge->outlineEnabled());
 
   const QImage diffuse = m_bridge->takePendingDiffuseTexture();
   if (!diffuse.isNull()) {

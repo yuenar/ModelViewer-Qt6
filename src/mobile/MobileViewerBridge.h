@@ -15,6 +15,7 @@
 #ifndef MODELVIEWER_SRC_MOBILE_MOBILEVIEWERBRIDGE_H_
 #define MODELVIEWER_SRC_MOBILE_MOBILEVIEWERBRIDGE_H_
 
+#include <QColor>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QObject>
@@ -55,6 +56,27 @@ class MobileViewerBridge : public QObject {
   Q_PROPERTY(bool animationPlaying READ isAnimationPlaying NOTIFY animationChanged)
   Q_PROPERTY(int animationCount READ animationCount NOTIFY animationChanged)
   Q_PROPERTY(int meshCount READ meshCount NOTIFY meshesChanged)
+  Q_PROPERTY(int selectedMesh READ selectedMesh NOTIFY selectionUpdated)
+
+  // 移动端设置面板绑定（持久化到 QSettings）
+  Q_PROPERTY(bool axisVisible READ axisVisible NOTIFY settingsChanged)
+  Q_PROPERTY(bool gridVisible READ gridVisible NOTIFY settingsChanged)
+  Q_PROPERTY(bool cullingEnabled READ cullingEnabled NOTIFY settingsChanged)
+  Q_PROPERTY(bool lodEnabled READ lodEnabled NOTIFY settingsChanged)
+  Q_PROPERTY(bool orthographic READ orthographic NOTIFY settingsChanged)
+  Q_PROPERTY(qreal normalLength READ normalLength NOTIFY settingsChanged)
+  Q_PROPERTY(bool fxaaEnabled READ fxaaEnabled NOTIFY settingsChanged)
+  Q_PROPERTY(bool aoEnabled READ aoEnabled NOTIFY settingsChanged)
+  Q_PROPERTY(bool toneMappingEnabled READ toneMappingEnabled NOTIFY settingsChanged)
+  Q_PROPERTY(qreal exposure READ exposure NOTIFY settingsChanged)
+  Q_PROPERTY(bool bloomEnabled READ bloomEnabled NOTIFY settingsChanged)
+  Q_PROPERTY(bool vignetteEnabled READ vignetteEnabled NOTIFY settingsChanged)
+  Q_PROPERTY(bool outlineEnabled READ outlineEnabled NOTIFY settingsChanged)
+  Q_PROPERTY(QColor materialColor READ materialColor NOTIFY settingsChanged)
+  Q_PROPERTY(qreal metallic READ metallic NOTIFY settingsChanged)
+  Q_PROPERTY(qreal roughness READ roughness NOTIFY settingsChanged)
+  Q_PROPERTY(qreal opacity READ opacity NOTIFY settingsChanged)
+  Q_PROPERTY(qreal lightIntensity READ lightIntensity NOTIFY settingsChanged)
 
  public:
   explicit MobileViewerBridge(QObject* parent = nullptr);
@@ -108,6 +130,25 @@ class MobileViewerBridge : public QObject {
   void setBackgroundColors(qreal topR, qreal topG, qreal topB,
                            qreal botR, qreal botG, qreal botB);
 
+  // 后处理（与桌面端 View → Post-Processing 对齐）
+  void setFxaaEnabled(bool enabled);
+  void setAoEnabled(bool enabled);
+  void setToneMappingEnabled(bool enabled);
+  void setExposure(qreal exposure);
+  void setBloomEnabled(bool enabled);
+  void setVignetteEnabled(bool enabled);
+  void setOutlineEnabled(bool enabled);
+  void setMaterialColor(const QColor& color);
+  void setMetallic(qreal metallic);
+  void setRoughness(qreal roughness);
+  void setOpacity(qreal opacity);
+  void setLightIntensity(qreal intensity);
+
+  /// @brief 导出当前场景为 GLB（写入应用文档目录），成功发出 exportSaved
+  Q_INVOKABLE bool exportGLB();
+  /// @brief 导出诊断报告（日志 + 环境 + 场景统计），成功发出 exportSaved
+  Q_INVOKABLE bool saveDiagnosticsReport();
+
   // 对象
   QStringList meshNames() const;
   void selectMesh(int index);
@@ -144,8 +185,12 @@ class MobileViewerBridge : public QObject {
   void loadError(const QString& message);
   void renderModeChanged(int mode);
   void selectionChanged(int index);
+  void selectionUpdated();
+  void settingsChanged();
   void screenshotSaved(const QString& path);
   void screenshotFailed(const QString& message);
+  void exportSaved(const QString& path);
+  void exportFailed(const QString& message);
 
  public:
   // ── [SG-sync] 渲染线程在 synchronize() 中读取的场景状态 ──────────
@@ -168,6 +213,24 @@ class MobileViewerBridge : public QObject {
   QVector4D clipPlane() const { return m_clipPlane; }
   QVector3D backgroundTopColor() const { return m_bgTopColor; }
   QVector3D backgroundBottomColor() const { return m_bgBotColor; }
+  bool orthographic() const {
+    return m_camera.projectionType() == ProjectionType::Orthographic;
+  }
+  bool fxaaEnabled() const { return m_fxaa; }
+  bool aoEnabled() const { return m_ao; }
+  bool toneMappingEnabled() const { return m_tonemap; }
+  qreal exposure() const { return qreal(m_exposure); }
+  bool bloomEnabled() const { return m_bloom; }
+  bool vignetteEnabled() const { return m_vignette; }
+  bool outlineEnabled() const { return m_outline; }
+  QColor materialColor() const {
+    return QColor::fromRgbF(m_material.diffuse.x(), m_material.diffuse.y(),
+                            m_material.diffuse.z());
+  }
+  qreal metallic() const { return qreal(m_material.metallic); }
+  qreal roughness() const { return qreal(m_material.roughness); }
+  qreal opacity() const { return qreal(m_material.opacity); }
+  qreal lightIntensity() const { return qreal(m_light.intensity); }
 
   /// @brief [SG-sync] 一次性读取并清除"重置网格上传"请求
   bool takeUploadResetRequest();
@@ -195,6 +258,9 @@ class MobileViewerBridge : public QObject {
   void resetAnimationDeltas();
   void stopAnimationInternal();
   void setRenderPaused(bool paused);
+  void loadSettings();
+  void scheduleSaveSettings();
+  void saveSettingsNow();
 
   QVector3D unproject(const QPoint& pos, float ndcZ,
                       qreal viewportW, qreal viewportH) const;
@@ -224,6 +290,14 @@ class MobileViewerBridge : public QObject {
   QVector4D m_clipPlane{-1.0f, 0.0f, 0.0f, 0.0f};
   QVector3D m_bgTopColor{0.2f, 0.2f, 0.3f};
   QVector3D m_bgBotColor{0.1f, 0.1f, 0.15f};
+  bool m_fxaa = false;
+  bool m_ao = false;
+  bool m_tonemap = false;
+  float m_exposure = 0.45f;
+  bool m_bloom = false;
+  bool m_vignette = false;
+  bool m_outline = false;
+  QTimer* m_settingsTimer = nullptr;
 
   // ── 状态标志 ──────────────────────────────────────────────────
   bool m_loading = false;

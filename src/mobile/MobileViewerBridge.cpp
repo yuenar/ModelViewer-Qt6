@@ -21,11 +21,14 @@
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QImage>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QtConcurrent/QtConcurrentRun>
 #include <limits>
 
+#include "../core/Log.h"
 #include "../core/ParametricSurface.h"
+#include "../loader/ModelExporter.h"
 #include "../loader/ModelLoader.h"
 #include "../renderer/RhiMesh.h"
 
@@ -63,6 +66,29 @@ QString resolveScreenshotPath() {
   return QString();
 }
 
+/// @brief 导出文件路径：优先公共 Documents，失败回退应用私有目录
+QString resolveExportPath(const QString& prefix, const QString& suffix) {
+  const QString stamp =
+      QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
+  const QString fileName =
+      QStringLiteral("%1_%2.%3").arg(prefix, stamp, suffix);
+  const QStringList candidates = {
+      QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+      QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
+          QStringLiteral("/Documents")};
+  for (const QString& dir : candidates) {
+    if (dir.isEmpty() || !QDir().mkpath(dir)) {
+      continue;
+    }
+    const QString path = dir + QLatin1Char('/') + fileName;
+    QFileInfo info(path);
+    if (info.isWritable() || !info.exists()) {
+      return path;
+    }
+  }
+  return QString();
+}
+
 }  // namespace
 
 MobileViewerBridge::MobileViewerBridge(QObject* parent) : QObject(parent) {
@@ -76,9 +102,18 @@ MobileViewerBridge::MobileViewerBridge(QObject* parent) : QObject(parent) {
   //    暂停动画定时器 + 渲染线程 render() 早退）
   connect(qGuiApp, &QGuiApplication::applicationStateChanged, this,
           &MobileViewerBridge::onApplicationStateChanged);
+
+  // ── 设置持久化：变更后 250ms 合并写入，退出时强制落盘 ──────────
+  m_settingsTimer = new QTimer(this);
+  m_settingsTimer->setSingleShot(true);
+  m_settingsTimer->setInterval(250);
+  connect(m_settingsTimer, &QTimer::timeout, this,
+          &MobileViewerBridge::saveSettingsNow);
+  loadSettings();
 }
 
 MobileViewerBridge::~MobileViewerBridge() {
+  saveSettingsNow();
   stopAnimationInternal();
   // 与桌面 ~RhiWidget 相同的释放序列（进程退出路径）
   for (RhiMesh* mesh : m_meshes) {
@@ -91,6 +126,99 @@ MobileViewerBridge::~MobileViewerBridge() {
   qDeleteAll(m_retired);
   m_meshes.clear();
   m_retired.clear();
+}
+
+void MobileViewerBridge::loadSettings() {
+  QSettings settings;
+  m_renderMode = qBound(0, settings.value("mobile/renderMode", 0).toInt(), 11);
+  m_displayStyle =
+      qBound(0, settings.value("mobile/displayStyle", 0).toInt(), 3);
+  m_multiView = settings.value("mobile/multiView", false).toBool();
+  m_axisVisible = settings.value("mobile/axis", false).toBool();
+  m_gridVisible = settings.value("mobile/grid", false).toBool();
+  m_cullEnabled = settings.value("mobile/culling", true).toBool();
+  m_lodEnabled = settings.value("mobile/lod", true).toBool();
+  m_normalLength =
+      float(settings.value("mobile/normalLength", 0.15).toDouble());
+  m_clipPlane = QVector4D(
+      float(settings.value("mobile/clipX", -1.0).toDouble()),
+      float(settings.value("mobile/clipY", 0.0).toDouble()),
+      float(settings.value("mobile/clipZ", 0.0).toDouble()),
+      float(settings.value("mobile/clipW", 0.0).toDouble()));
+  m_bgTopColor = QVector3D(
+      float(settings.value("mobile/bgTopR", 0.2).toDouble()),
+      float(settings.value("mobile/bgTopG", 0.2).toDouble()),
+      float(settings.value("mobile/bgTopB", 0.3).toDouble()));
+  m_bgBotColor = QVector3D(
+      float(settings.value("mobile/bgBotR", 0.1).toDouble()),
+      float(settings.value("mobile/bgBotG", 0.1).toDouble()),
+      float(settings.value("mobile/bgBotB", 0.15).toDouble()));
+  m_fxaa = settings.value("mobile/fxaa", false).toBool();
+  m_ao = settings.value("mobile/ao", false).toBool();
+  m_tonemap = settings.value("mobile/tonemap", false).toBool();
+  m_exposure = float(settings.value("mobile/exposure", 0.45).toDouble());
+  m_bloom = settings.value("mobile/bloom", false).toBool();
+  m_vignette = settings.value("mobile/vignette", false).toBool();
+  m_outline = settings.value("mobile/outline", false).toBool();
+  m_material.diffuse = QVector3D(
+      float(settings.value("mobile/matR", 0.8).toDouble()),
+      float(settings.value("mobile/matG", 0.8).toDouble()),
+      float(settings.value("mobile/matB", 0.8).toDouble()));
+  m_material.metallic =
+      float(settings.value("mobile/metallic", 0.0).toDouble());
+  m_material.roughness =
+      float(settings.value("mobile/roughness", 0.5).toDouble());
+  m_material.opacity = float(settings.value("mobile/opacity", 1.0).toDouble());
+  m_light.intensity =
+      float(settings.value("mobile/lightIntensity", 1.0).toDouble());
+  const bool ortho = settings.value("mobile/orthographic", false).toBool();
+  if (ortho) {
+    m_camera.setProjectionType(ProjectionType::Orthographic);
+  }
+}
+
+void MobileViewerBridge::scheduleSaveSettings() {
+  if (m_settingsTimer) {
+    m_settingsTimer->start();
+  }
+}
+
+void MobileViewerBridge::saveSettingsNow() {
+  QSettings settings;
+  settings.setValue("mobile/renderMode", m_renderMode);
+  settings.setValue("mobile/displayStyle", m_displayStyle);
+  settings.setValue("mobile/multiView", m_multiView);
+  settings.setValue("mobile/axis", m_axisVisible);
+  settings.setValue("mobile/grid", m_gridVisible);
+  settings.setValue("mobile/culling", m_cullEnabled);
+  settings.setValue("mobile/lod", m_lodEnabled);
+  settings.setValue("mobile/normalLength", double(m_normalLength));
+  settings.setValue("mobile/clipX", double(m_clipPlane.x()));
+  settings.setValue("mobile/clipY", double(m_clipPlane.y()));
+  settings.setValue("mobile/clipZ", double(m_clipPlane.z()));
+  settings.setValue("mobile/clipW", double(m_clipPlane.w()));
+  settings.setValue("mobile/bgTopR", double(m_bgTopColor.x()));
+  settings.setValue("mobile/bgTopG", double(m_bgTopColor.y()));
+  settings.setValue("mobile/bgTopB", double(m_bgTopColor.z()));
+  settings.setValue("mobile/bgBotR", double(m_bgBotColor.x()));
+  settings.setValue("mobile/bgBotG", double(m_bgBotColor.y()));
+  settings.setValue("mobile/bgBotB", double(m_bgBotColor.z()));
+  settings.setValue("mobile/fxaa", m_fxaa);
+  settings.setValue("mobile/ao", m_ao);
+  settings.setValue("mobile/tonemap", m_tonemap);
+  settings.setValue("mobile/exposure", double(m_exposure));
+  settings.setValue("mobile/bloom", m_bloom);
+  settings.setValue("mobile/vignette", m_vignette);
+  settings.setValue("mobile/outline", m_outline);
+  settings.setValue("mobile/matR", double(m_material.diffuse.x()));
+  settings.setValue("mobile/matG", double(m_material.diffuse.y()));
+  settings.setValue("mobile/matB", double(m_material.diffuse.z()));
+  settings.setValue("mobile/metallic", double(m_material.metallic));
+  settings.setValue("mobile/roughness", double(m_material.roughness));
+  settings.setValue("mobile/opacity", double(m_material.opacity));
+  settings.setValue("mobile/lightIntensity", double(m_light.intensity));
+  settings.setValue("mobile/orthographic", orthographic());
+  settings.sync();
 }
 
 // ── 模型加载 ───────────────────────────────────────────────────────
@@ -120,8 +248,12 @@ void MobileViewerBridge::loadModel(const QString& path) {
             emit loadingChanged();
 
             if (asset.meshes.isEmpty()) {
-              emit loadError(
-                  QStringLiteral("无法加载模型: %1").arg(path));
+              const QString reason =
+                  asset.errorMessage.isEmpty()
+                      ? QStringLiteral("无法加载模型: %1").arg(path)
+                      : asset.errorMessage;
+              qCritical().noquote() << reason;
+              emit loadError(reason);
               return;
             }
             emit loadProgress(0.9);
@@ -209,6 +341,7 @@ void MobileViewerBridge::setRenderMode(int mode) {
     return;
   }
   m_renderMode = mode;
+  scheduleSaveSettings();
   emit renderModeChanged(mode);
   requestFrame();
 }
@@ -218,17 +351,21 @@ void MobileViewerBridge::setDisplayStyle(int style) {
     return;
   }
   m_displayStyle = style;
+  scheduleSaveSettings();
   requestFrame();
 }
 
 void MobileViewerBridge::setMultiView(bool enabled) {
   m_multiView = enabled;
+  scheduleSaveSettings();
   requestFrame();
 }
 
 void MobileViewerBridge::setOrthographic(bool ortho) {
   m_camera.setProjectionType(ortho ? ProjectionType::Orthographic
                                    : ProjectionType::Perspective);
+  scheduleSaveSettings();
+  emit settingsChanged();
   requestFrame();
 }
 
@@ -365,6 +502,7 @@ void MobileViewerBridge::selectMesh(int index) {
   }
   m_selectedMesh = index;
   emit selectionChanged(index);
+  emit selectionUpdated();
   requestFrame();
 }
 
@@ -372,31 +510,42 @@ void MobileViewerBridge::selectMesh(int index) {
 
 void MobileViewerBridge::setAxisVisible(bool visible) {
   m_axisVisible = visible;
+  scheduleSaveSettings();
+  emit settingsChanged();
   requestFrame();
 }
 
 void MobileViewerBridge::setGridVisible(bool visible) {
   m_gridVisible = visible;
+  scheduleSaveSettings();
+  emit settingsChanged();
   requestFrame();
 }
 
 void MobileViewerBridge::setCullingEnabled(bool enabled) {
   m_cullEnabled = enabled;
+  scheduleSaveSettings();
+  emit settingsChanged();
   requestFrame();
 }
 
 void MobileViewerBridge::setLodEnabled(bool enabled) {
   m_lodEnabled = enabled;
+  scheduleSaveSettings();
+  emit settingsChanged();
   requestFrame();
 }
 
 void MobileViewerBridge::setNormalLength(qreal length) {
   m_normalLength = qMax(0.0f, float(length));
+  scheduleSaveSettings();
+  emit settingsChanged();
   requestFrame();
 }
 
 void MobileViewerBridge::setClipPlane(qreal x, qreal y, qreal z, qreal w) {
   m_clipPlane = QVector4D(float(x), float(y), float(z), float(w));
+  scheduleSaveSettings();
   requestFrame();
 }
 
@@ -405,6 +554,95 @@ void MobileViewerBridge::setBackgroundColors(qreal topR, qreal topG,
                                              qreal botG, qreal botB) {
   m_bgTopColor = QVector3D(float(topR), float(topG), float(topB));
   m_bgBotColor = QVector3D(float(botR), float(botG), float(botB));
+  scheduleSaveSettings();
+  requestFrame();
+}
+
+void MobileViewerBridge::setFxaaEnabled(bool enabled) {
+  m_fxaa = enabled;
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setAoEnabled(bool enabled) {
+  m_ao = enabled;
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setToneMappingEnabled(bool enabled) {
+  m_tonemap = enabled;
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setExposure(qreal exposure) {
+  m_exposure = qBound(0.05f, float(exposure), 8.0f);
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setBloomEnabled(bool enabled) {
+  m_bloom = enabled;
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setVignetteEnabled(bool enabled) {
+  m_vignette = enabled;
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setOutlineEnabled(bool enabled) {
+  m_outline = enabled;
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setMaterialColor(const QColor& color) {
+  if (!color.isValid()) {
+    return;
+  }
+  m_material.diffuse = QVector3D(float(color.redF()), float(color.greenF()),
+                                 float(color.blueF()));
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setMetallic(qreal metallic) {
+  m_material.metallic = qBound(0.0f, float(metallic), 1.0f);
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setRoughness(qreal roughness) {
+  m_material.roughness = qBound(0.0f, float(roughness), 1.0f);
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setOpacity(qreal opacity) {
+  m_material.opacity = qBound(0.05f, float(opacity), 1.0f);
+  scheduleSaveSettings();
+  emit settingsChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::setLightIntensity(qreal intensity) {
+  m_light.intensity = qBound(0.0f, float(intensity), 4.0f);
+  scheduleSaveSettings();
+  emit settingsChanged();
   requestFrame();
 }
 
@@ -626,6 +864,100 @@ void MobileViewerBridge::reclaimRetiredMeshes() {
   m_retired.clear();
 }
 
+bool MobileViewerBridge::exportGLB() {
+  if (m_meshes.isEmpty()) {
+    emit exportFailed(QStringLiteral("当前没有可导出的场景"));
+    return false;
+  }
+  const QString path = resolveExportPath(QStringLiteral("modelviewer"),
+                                         QStringLiteral("glb"));
+  if (path.isEmpty()) {
+    emit exportFailed(QStringLiteral("无法创建导出目录"));
+    return false;
+  }
+
+  ModelExporter::GltfScene scene;
+  for (int i = 0; i < m_meshes.size(); ++i) {
+    const RhiMesh* mesh = m_meshes[i];
+    if (!mesh) {
+      continue;
+    }
+    CpuMesh cpu = mesh->cpuMesh();
+    if (cpu.name.isEmpty()) {
+      cpu.name = mesh->name();
+    }
+    scene.meshes.append(cpu);
+    scene.materials.append(mesh->material());
+    scene.meshTransforms.append(QMatrix4x4());
+    ModelExporter::GltfNode node;
+    node.name = mesh->name();
+    node.meshes = {int(scene.meshes.size() - 1)};
+    scene.nodes.append(node);
+  }
+
+  QString error;
+  if (!ModelExporter::exportGLB(scene, path, &error)) {
+    qWarning().noquote() << "Mobile GLB export failed:" << error;
+    emit exportFailed(error.isEmpty() ? QStringLiteral("GLB 导出失败") : error);
+    return false;
+  }
+  qInfo().noquote() << "Mobile GLB exported:" << path;
+  emit exportSaved(path);
+  return true;
+}
+
+bool MobileViewerBridge::saveDiagnosticsReport() {
+  const QString path = resolveExportPath(QStringLiteral("diagnostics"),
+                                         QStringLiteral("txt"));
+  if (path.isEmpty()) {
+    emit exportFailed(QStringLiteral("无法创建导出目录"));
+    return false;
+  }
+  QStringList lines;
+  lines << "ModelViewer Mobile Diagnostics";
+  lines << QString("Generated: %1")
+               .arg(QDateTime::currentDateTime().toString(Qt::ISODate));
+  lines << "";
+  lines << Log::environmentSnapshot();
+  lines << "";
+  lines << QString("Model: %1").arg(m_modelLabel);
+  lines << QString("Meshes: %1").arg(m_meshes.size());
+  lines << statsText();
+  lines << "";
+  lines << QString(
+      "renderMode=%1 displayStyle=%2 multiView=%3 orthographic=%4\n"
+      "axis=%5 grid=%6 culling=%7 lod=%8 normalLength=%9\n"
+      "fxaa=%10 ao=%11 tonemap=%12 exposure=%13 bloom=%14 vignette=%15 "
+      "outline=%16")
+               .arg(m_renderMode)
+               .arg(m_displayStyle)
+               .arg(m_multiView)
+               .arg(orthographic())
+               .arg(m_axisVisible)
+               .arg(m_gridVisible)
+               .arg(m_cullEnabled)
+               .arg(m_lodEnabled)
+               .arg(double(m_normalLength), 0, 'f', 3)
+               .arg(m_fxaa)
+               .arg(m_ao)
+               .arg(m_tonemap)
+               .arg(double(m_exposure), 0, 'f', 3)
+               .arg(m_bloom)
+               .arg(m_vignette)
+               .arg(m_outline);
+
+  QFile file(path);
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Text) ||
+      file.write(lines.join('\n').toUtf8()) < 0) {
+    emit exportFailed(QStringLiteral("无法写入诊断报告"));
+    return false;
+  }
+  file.close();
+  qInfo().noquote() << "Mobile diagnostics exported:" << path;
+  emit exportSaved(path);
+  return true;
+}
+
 void MobileViewerBridge::deliverScreenshot(const QImage& image) {
   // 从渲染线程投递到 GUI 线程保存（文件 IO 不占用渲染线程）
   QMetaObject::invokeMethod(this, "saveScreenshotToFile",
@@ -680,4 +1012,8 @@ void MobileViewerBridge::setRenderPaused(bool paused) {
 void MobileViewerBridge::onApplicationStateChanged(
     Qt::ApplicationState state) {
   setRenderPaused(state != Qt::ApplicationActive);
+  // 退到后台时立即落盘，避免 250ms 合并窗口内被系统回收
+  if (state != Qt::ApplicationActive) {
+    saveSettingsNow();
+  }
 }

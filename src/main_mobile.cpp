@@ -40,6 +40,7 @@
 #include <QJniObject>
 #endif
 
+#include "core/Log.h"
 #include "mobile/MobileViewerBridge.h"
 #include "mobile/MobileFileHelper.h"
 #include "mobile/MobileRhiItem.h"
@@ -82,6 +83,9 @@ int main(int argc, char* argv[]) {
     QGuiApplication::setOrganizationName("ModelViewerProject");
     QGuiApplication::setApplicationVersion("1.1.0");
 
+    Log::install();
+    qInfo().noquote() << "Environment:\n" + Log::environmentSnapshot();
+
     QQuickStyle::setStyle("Material");
 
     // ── C++ 对象与 QML 类型注册（URI 与 qt_add_qml_module 一致）──────
@@ -102,5 +106,7 @@ int main(int argc, char* argv[]) {
     // 说明：单例对象不设 parent（qmlRegisterSingletonInstance 不接管所有权）；
     // 进程退出时由操作系统回收，避免与 engine 析构顺序竞争。
 
-    return app.exec();
+    const int exitCode = app.exec();
+    Log::shutdown();
+    return exitCode;
 }
