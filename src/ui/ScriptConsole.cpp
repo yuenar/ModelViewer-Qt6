@@ -177,7 +177,7 @@ void ScriptConsoleBridge::log(const QString& text) {
 
 ScriptConsole::ScriptConsole(RhiWidget* view, QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle("Script Console");
+    setWindowTitle(tr("Script Console"));
     resize(680, 460);
 
     auto* layout = new QVBoxLayout(this);
@@ -197,9 +197,9 @@ ScriptConsole::ScriptConsole(RhiWidget* view, QWidget* parent)
 
     auto* row = new QHBoxLayout();
     m_input = new QLineEdit(this);
-    m_input->setPlaceholderText("viewer.setRenderMode(6)");
-    auto* runButton = new QPushButton("Run", this);
-    auto* fileButton = new QPushButton("Run File...", this);
+    m_input->setPlaceholderText(tr("viewer.setRenderMode(6)"));
+    auto* runButton = new QPushButton(tr("Run"), this);
+    auto* fileButton = new QPushButton(tr("Run File..."), this);
     row->addWidget(m_input, 1);
     row->addWidget(runButton);
     row->addWidget(fileButton);
@@ -226,7 +226,7 @@ ScriptConsole::ScriptConsole(RhiWidget* view, QWidget* parent)
     });
     connect(fileButton, &QPushButton::clicked, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
-            this, "Run Script", QString(), "JavaScript (*.js);;All Files (*)");
+            this, tr("Run Script"), QString(), "JavaScript (*.js);;All Files (*)");
         if (!path.isEmpty()) {
             runFile(path);
         }

@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -20,7 +21,7 @@ LightDialog::LightDialog(const QVector<Light>& lights, QWidget* parent)
         m_lights.append(makeDefaultLight());
     }
     setupUI();
-    setWindowTitle("Light Settings");
+    setWindowTitle(tr("Light Settings"));
     setModal(true);
     refreshList();
     if (m_list->count() > 0) {
@@ -40,11 +41,14 @@ Light LightDialog::makeDefaultLight() const {
 
 static QString lightTypeName(LightType type) {
     switch (type) {
-        case LightType::Directional: return "Directional";
-        case LightType::Spot: return "Spot";
-        case LightType::Point: break;
+        case LightType::Directional:
+            return QCoreApplication::translate("LightDialog", "Directional");
+        case LightType::Spot:
+            return QCoreApplication::translate("LightDialog", "Spot");
+        case LightType::Point:
+            break;
     }
-    return "Point";
+    return QCoreApplication::translate("LightDialog", "Point");
 }
 
 void LightDialog::setupUI() {
@@ -58,15 +62,15 @@ void LightDialog::setupUI() {
     listLayout->addWidget(m_list);
 
     auto* listButtons = new QHBoxLayout();
-    auto* addButton = new QPushButton("Add", this);
-    auto* removeButton = new QPushButton("Remove", this);
-    auto* duplicateButton = new QPushButton("Duplicate", this);
+    auto* addButton = new QPushButton(tr("Add"), this);
+    auto* removeButton = new QPushButton(tr("Remove"), this);
+    auto* duplicateButton = new QPushButton(tr("Duplicate"), this);
     listButtons->addWidget(addButton);
     listButtons->addWidget(removeButton);
     listButtons->addWidget(duplicateButton);
     listLayout->addLayout(listButtons);
 
-    auto* listHint = new QLabel("Light 1 casts shadows (max 8)", this);
+    auto* listHint = new QLabel(tr("Light 1 casts shadows (max 8)"), this);
     listLayout->addWidget(listHint);
 
     content->addLayout(listLayout, 1);
@@ -75,18 +79,18 @@ void LightDialog::setupUI() {
     auto* form = new QFormLayout();
 
     m_typeCombo = new QComboBox(this);
-    m_typeCombo->addItems({"Directional", "Point", "Spot"});
-    form->addRow("Type:", m_typeCombo);
+    m_typeCombo->addItems({tr("Directional"), tr("Point"), tr("Spot")});
+    form->addRow(tr("Type:"), m_typeCombo);
 
     auto* colorRow = new QHBoxLayout();
     m_colorLabel = new QLabel(this);
     m_colorLabel->setMinimumSize(60, 24);
     m_colorLabel->setFrameStyle(QFrame::Box);
-    auto* colorButton = new QPushButton("Color...", this);
+    auto* colorButton = new QPushButton(tr("Color..."), this);
     colorRow->addWidget(m_colorLabel);
     colorRow->addWidget(colorButton);
     colorRow->addStretch();
-    form->addRow("Color:", colorRow);
+    form->addRow(tr("Color:"), colorRow);
 
     m_posXSpin = new QDoubleSpinBox(this);
     m_posYSpin = new QDoubleSpinBox(this);
@@ -102,7 +106,7 @@ void LightDialog::setupUI() {
     posRow->addWidget(m_posYSpin);
     posRow->addWidget(new QLabel("Z", this));
     posRow->addWidget(m_posZSpin);
-    form->addRow("Position:", posRow);
+    form->addRow(tr("Position:"), posRow);
 
     m_dirXSpin = new QDoubleSpinBox(this);
     m_dirYSpin = new QDoubleSpinBox(this);
@@ -119,30 +123,31 @@ void LightDialog::setupUI() {
     dirRow->addWidget(m_dirYSpin);
     dirRow->addWidget(new QLabel("Z", this));
     dirRow->addWidget(m_dirZSpin);
-    form->addRow("Direction:", dirRow);
+    form->addRow(tr("Direction:"), dirRow);
 
     m_intensitySpin = new QDoubleSpinBox(this);
     m_intensitySpin->setRange(0.0, 20.0);
     m_intensitySpin->setSingleStep(0.1);
-    form->addRow("Intensity:", m_intensitySpin);
+    form->addRow(tr("Intensity:"), m_intensitySpin);
 
     m_rangeSpin = new QDoubleSpinBox(this);
     m_rangeSpin->setRange(0.0, 10000.0);
     m_rangeSpin->setSingleStep(1.0);
-    m_rangeSpin->setToolTip("Point/spot attenuation radius; 0 = no attenuation");
-    form->addRow("Range:", m_rangeSpin);
+    m_rangeSpin->setToolTip(
+        tr("Point/spot attenuation radius; 0 = no attenuation"));
+    form->addRow(tr("Range:"), m_rangeSpin);
 
     m_innerSpin = new QDoubleSpinBox(this);
     m_innerSpin->setRange(0.0, 89.0);
     m_innerSpin->setSingleStep(1.0);
-    form->addRow("Spot Inner (deg):", m_innerSpin);
+    form->addRow(tr("Spot Inner (deg):"), m_innerSpin);
 
     m_outerSpin = new QDoubleSpinBox(this);
     m_outerSpin->setRange(1.0, 89.9);
     m_outerSpin->setSingleStep(1.0);
-    form->addRow("Spot Outer (deg):", m_outerSpin);
+    form->addRow(tr("Spot Outer (deg):"), m_outerSpin);
 
-    m_enabledCheck = new QCheckBox("Enabled", this);
+    m_enabledCheck = new QCheckBox(tr("Enabled"), this);
     form->addRow(QString(), m_enabledCheck);
 
     content->addLayout(form, 2);
@@ -151,8 +156,8 @@ void LightDialog::setupUI() {
     // ── 底部按钮 ────────────────────────────────────────────
     auto* buttonLayout = new QHBoxLayout();
     buttonLayout->addStretch();
-    auto* okButton = new QPushButton("OK", this);
-    auto* cancelButton = new QPushButton("Cancel", this);
+    auto* okButton = new QPushButton(tr("OK"), this);
+    auto* cancelButton = new QPushButton(tr("Cancel"), this);
     buttonLayout->addWidget(okButton);
     buttonLayout->addWidget(cancelButton);
     layout->addLayout(buttonLayout);
@@ -310,7 +315,7 @@ void LightDialog::onLightColor() {
     const Light& light = m_lights[m_current];
     const QColor color = QColorDialog::getColor(
         QColor::fromRgbF(light.color.x(), light.color.y(), light.color.z()),
-        this, "Light Color");
+        this, tr("Light Color"));
     if (!color.isValid()) {
         return;
     }

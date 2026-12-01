@@ -161,10 +161,12 @@ class FrameGraph : public QWidget {
 
 /// @brief 性能诊断面板：帧耗时、事件时间线与报告导出
 class DiagnosticsPanel : public QWidget {
+  Q_DECLARE_TR_FUNCTIONS(DiagnosticsPanel)
+
  public:
   explicit DiagnosticsPanel(QWidget* parent = nullptr) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
-    m_summary = new QLabel("Diagnostics unavailable", this);
+    m_summary = new QLabel(tr("Diagnostics unavailable"), this);
     m_summary->setWordWrap(true);
     m_summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(m_summary);
@@ -173,8 +175,8 @@ class DiagnosticsPanel : public QWidget {
     layout->addWidget(m_graph, 1);
 
     auto* buttonRow = new QHBoxLayout();
-    auto* exportButton = new QPushButton("Export Report...", this);
-    auto* clearButton = new QPushButton("Clear", this);
+    auto* exportButton = new QPushButton(tr("Export Report..."), this);
+    auto* clearButton = new QPushButton(tr("Clear"), this);
     buttonRow->addWidget(exportButton);
     buttonRow->addWidget(clearButton);
     buttonRow->addStretch();
@@ -194,7 +196,7 @@ class DiagnosticsPanel : public QWidget {
           QString("diagnostics_%1.txt")
               .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
       const QString path = QFileDialog::getSaveFileName(
-          this, "Export Diagnostics", suggested,
+          this, tr("Export Diagnostics"), suggested,
           "Text (*.txt);;All Files (*)");
       if (path.isEmpty()) {
         return;
@@ -202,12 +204,12 @@ class DiagnosticsPanel : public QWidget {
       QFile file(path);
       if (!file.open(QIODevice::WriteOnly | QIODevice::Text) ||
           file.write(m_source->diagnosticsReport().toUtf8()) < 0) {
-        QMessageBox::warning(this, "Export Diagnostics",
-                             QString("Failed to write:\n%1").arg(path));
+        QMessageBox::warning(this, tr("Export Diagnostics"),
+                             tr("Failed to write:\n%1").arg(path));
         return;
       }
-      QMessageBox::information(this, "Export Diagnostics",
-                               QString("Report saved:\n%1").arg(path));
+      QMessageBox::information(this, tr("Export Diagnostics"),
+                               tr("Report saved:\n%1").arg(path));
     });
     connect(clearButton, &QPushButton::clicked, this, [this]() {
       if (m_source) {
@@ -229,7 +231,7 @@ class DiagnosticsPanel : public QWidget {
 
   void refresh() {
     if (!m_source) {
-      m_summary->setText("No active view");
+      m_summary->setText(tr("No active view"));
       m_graph->setSamples({});
       m_events->clear();
       return;
@@ -517,7 +519,7 @@ class TransformCommand : public QUndoCommand {
                    const MainWindow::MeshParams& newParams)
       : m_window(window), m_index(index),
         m_old(oldParams), m_new(newParams) {
-    setText("Transform Object");
+    setText(QCoreApplication::translate("MainWindow", "Transform Object"));
   }
 
   void undo() override { m_window->applyMeshParams(m_index, m_old); }
@@ -538,7 +540,7 @@ class NodeTransformCommand : public QUndoCommand {
                        const MainWindow::MeshParams& newParams)
       : m_window(window), m_node(node),
         m_old(oldParams), m_new(newParams) {
-    setText("Transform Node");
+    setText(QCoreApplication::translate("MainWindow", "Transform Node"));
   }
 
   void undo() override { m_window->applyNodeParams(m_node, m_old); }
@@ -569,7 +571,7 @@ class NodeMatrixCommand : public QUndoCommand {
                     const QMatrix4x4& newTransform)
       : m_window(window), m_node(node), m_old(oldTransform),
         m_new(newTransform) {
-    setText("Transform Node (World)");
+    setText(QCoreApplication::translate("MainWindow", "Transform Node (World)"));
   }
 
   void undo() override { m_window->applyNodeMatrix(m_node, m_old); }
@@ -625,7 +627,8 @@ class DeleteMeshesCommand : public QUndoCommand {
                       const QVector<MainWindow::MeshSnapshot>& snapshots,
                       const QVector<int>& selection)
       : m_window(window), m_snapshots(snapshots), m_selection(selection) {
-    setText(QString("Delete %1 Object(s)").arg(snapshots.size()));
+    setText(QCoreApplication::translate("MainWindow", "Delete %1 Object(s)")
+                .arg(snapshots.size()));
   }
 
   void undo() override {
@@ -651,7 +654,8 @@ class DuplicateMeshesCommand : public QUndoCommand {
  public:
   DuplicateMeshesCommand(MainWindow* window, const QVector<int>& originals)
       : m_window(window), m_originals(originals) {
-    setText(QString("Duplicate %1 Object(s)").arg(originals.size()));
+    setText(QCoreApplication::translate("MainWindow", "Duplicate %1 Object(s)")
+                .arg(originals.size()));
   }
 
   void undo() override { m_window->deleteMeshes(m_copies); }
@@ -679,40 +683,49 @@ enum TreeItemType {
 namespace {
 
 QString modeName(int mode) {
+    auto text = [](const char* source) {
+        return QCoreApplication::translate("MainWindow", source);
+    };
     switch (mode) {
-        case 0: return "Phong";
-        case 1: return "Wireframe";
-        case 2: return "Vertex Normals";
-        case 3: return "Face Normals";
-        case 4: return "Vertex Normals Visualization";
-        case 5: return "Flat Shading";
-        case 6: return "PBR";
-        case 7: return "Shadow Mapping";
-        case 8: return "Skybox";
-        case 9: return "Selection";
-        case 10: return "Clipping Plane";
-        case 11: return "Split Screen";
-        default: return "Unknown";
+        case 0: return text("Phong");
+        case 1: return text("Wireframe");
+        case 2: return text("Vertex Normals");
+        case 3: return text("Face Normals");
+        case 4: return text("Vertex Normals Visualization");
+        case 5: return text("Flat Shading");
+        case 6: return text("PBR");
+        case 7: return text("Shadow Mapping");
+        case 8: return text("Skybox");
+        case 9: return text("Selection");
+        case 10: return text("Clipping Plane");
+        case 11: return text("Split Screen");
+        default: return text("Unknown");
     }
 }
 
 QString displayStyleName(int style) {
+    auto text = [](const char* source) {
+        return QCoreApplication::translate("MainWindow", source);
+    };
     switch (style) {
-        case 0: return "Shaded";
-        case 1: return "Wireframe";
-        case 2: return "Wire-Shaded";
-        case 3: return "Realistic";
-        default: return "Unknown";
+        case 0: return text("Shaded");
+        case 1: return text("Wireframe");
+        case 2: return text("Wire-Shaded");
+        case 3: return text("Realistic");
+        default: return text("Unknown");
     }
 }
 
 QString toolName(int tool) {
+    auto text = [](const char* source) {
+        return QCoreApplication::translate("MainWindow", source);
+    };
     switch (tool) {
-        case 0: return "Rotate";
-        case 1: return "Pan";
-        case 2: return "Zoom";
-        case 3: return "Select";
-        default: return "Unknown";
+        case 0: return text("Rotate");
+        case 1: return text("Pan");
+        case 2: return text("Zoom");
+        case 3: return text("Select");
+        default: return text("Unknown");
     }
 }
 
@@ -775,8 +788,8 @@ MainWindow::MainWindow(QWidget* parent)
     setAcceptDrops(true);
 
     syncUiToCurrentDocument();
-    statusBar()->showMessage("Ready");
-    setWindowTitle("ModelViewer Qt6 RHI");
+    statusBar()->showMessage(tr("Ready"));
+    setWindowTitle(tr("ModelViewer Qt6 RHI"));
     QSettings windowSettings;
     const QByteArray geometry =
         windowSettings.value("window/geometry").toByteArray();
@@ -885,7 +898,7 @@ int MainWindow::createDocument(const QString& label) {
         if (!m_gizmoGroupBefore.isEmpty()) {
             pushMeshStateCommand(
                 m_gizmoGroupBefore,
-                QString("Transform %1 Object(s)")
+                tr("Transform %1 Object(s)")
                     .arg(m_gizmoGroupBefore.size()));
             m_gizmoGroupBefore.clear();
             m_gizmoTargetNode = -1;
@@ -931,11 +944,11 @@ int MainWindow::createDocument(const QString& label) {
                 }
                 bool ok = false;
                 const QString text = QInputDialog::getText(
-                    this, "Add Annotation", "Text:", QLineEdit::Normal,
+                    this, tr("Add Annotation"), tr("Text:"), QLineEdit::Normal,
                     QString(), &ok);
                 if (ok && !text.trimmed().isEmpty()) {
                     view->addAnnotation(anchor, text);
-                    statusBar()->showMessage("Annotation added", 2000);
+                    statusBar()->showMessage(tr("Annotation added"), 2000);
                 }
             });
     connect(view, &RhiWidget::projectionChanged, this,
@@ -989,8 +1002,8 @@ void MainWindow::closeDocument(int index) {
     if (closing.view && closing.view->meshCount() > 0 &&
         closing.undoStack && !closing.undoStack->isClean()) {
         const QMessageBox::StandardButton answer = QMessageBox::question(
-            this, "Unsaved Changes",
-            "This document has unsaved changes. Save a project before closing?",
+            this, tr("Unsaved Changes"),
+            tr("This document has unsaved changes. Save a project before closing?"),
             QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
             QMessageBox::Save);
         if (answer == QMessageBox::Cancel) {
@@ -1151,22 +1164,21 @@ void MainWindow::setupMenus() {
     QAction* turntableAction = fileMenu->addAction(tr("Export &Turntable..."));
     connect(turntableAction, &QAction::triggered, this, [this]() {
         const QString dir = QFileDialog::getExistingDirectory(
-            this, "Export Turntable", QString());
+            this, tr("Export Turntable"), QString());
         if (dir.isEmpty()) {
             return;
         }
         bool ok = false;
         const int frames = QInputDialog::getInt(
-            this, "Export Turntable", "Frames:", 60, 4, 360, 1, &ok);
+            this, tr("Export Turntable"), tr("Frames:"), 60, 4, 360, 1, &ok);
         if (!ok) {
             return;
         }
         QString error;
         if (exportTurntable(dir, frames, &error)) {
-            statusBar()->showMessage(
-                QString("Turntable exported: %1").arg(dir), 3000);
+            statusBar()->showMessage(tr("Turntable exported: %1").arg(dir), 3000);
         } else {
-            QMessageBox::warning(this, "Export Turntable", error);
+            QMessageBox::warning(this, tr("Export Turntable"), error);
         }
     });
 
@@ -1174,16 +1186,15 @@ void MainWindow::setupMenus() {
         fileMenu->addAction(tr("Export &View Screenshots..."));
     connect(viewShotsAction, &QAction::triggered, this, [this]() {
         const QString dir = QFileDialog::getExistingDirectory(
-            this, "Export View Screenshots", QString());
+            this, tr("Export View Screenshots"), QString());
         if (dir.isEmpty()) {
             return;
         }
         QString error;
         if (exportViewScreenshots(dir, &error)) {
-            statusBar()->showMessage(
-                QString("View screenshots exported: %1").arg(dir), 3000);
+            statusBar()->showMessage(tr("View screenshots exported: %1").arg(dir), 3000);
         } else {
-            QMessageBox::warning(this, "Export View Screenshots", error);
+            QMessageBox::warning(this, tr("Export View Screenshots"), error);
         }
     });
 
@@ -1192,16 +1203,15 @@ void MainWindow::setupMenus() {
         fileMenu->addAction(tr("Export View &Collage..."));
     connect(viewCollageAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(
-            this, "Export View Collage", QString(), "PNG Image (*.png)");
+            this, tr("Export View Collage"), QString(), "PNG Image (*.png)");
         if (path.isEmpty()) {
             return;
         }
         QString error;
         if (exportViewCollage(path, &error)) {
-            statusBar()->showMessage(
-                QString("View collage exported: %1").arg(path), 3000);
+            statusBar()->showMessage(tr("View collage exported: %1").arg(path), 3000);
         } else {
-            QMessageBox::warning(this, "Export View Collage", error);
+            QMessageBox::warning(this, tr("Export View Collage"), error);
         }
     });
 
@@ -1210,18 +1220,17 @@ void MainWindow::setupMenus() {
         fileMenu->addAction(tr("Export &Transparent Screenshot..."));
     connect(transparentShotAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(
-            this, "Export Transparent Screenshot", QString(),
+            this, tr("Export Transparent Screenshot"), QString(),
             "PNG Image (*.png)");
         if (path.isEmpty()) {
             return;
         }
         if (saveScreenshotTo(path, true)) {
-            statusBar()->showMessage(
-                QString("Transparent screenshot exported: %1").arg(path),
+            statusBar()->showMessage(tr("Transparent screenshot exported: %1").arg(path),
                 3000);
         } else {
-            QMessageBox::warning(this, "Export Transparent Screenshot",
-                                 "Failed to save screenshot.");
+            QMessageBox::warning(this, tr("Export Transparent Screenshot"),
+                                 tr("Failed to save screenshot."));
         }
     });
 
@@ -1230,11 +1239,11 @@ void MainWindow::setupMenus() {
     openProjectAction->setShortcut(QKeySequence("Ctrl+Shift+O"));
     connect(openProjectAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
-            this, "Open Project", QString(),
+            this, tr("Open Project"), QString(),
             "ModelViewer Project (*.mvproj);;All Files (*)");
         if (!path.isEmpty() && !openProject(path)) {
-            QMessageBox::warning(this, "Open Project",
-                                 QString("Failed to open project:\n%1").arg(path));
+            QMessageBox::warning(this, tr("Open Project"),
+                                 tr("Failed to open project:\n%1").arg(path));
         }
     });
     QAction* saveProjectAction = fileMenu->addAction(tr("Save Pro&ject"));
@@ -1271,7 +1280,7 @@ void MainWindow::setupMenus() {
     QAction* undoInfoAction = editMenu->addAction(tr("Undo &History..."));
     connect(undoInfoAction, &QAction::triggered, this, [this]() {
         QMessageBox::information(
-            this, "Undo History",
+            this, tr("Undo History"),
             QString("Commands: %1\nLimit: %2\n\n"
                     "Deleting objects stores their mesh snapshots in the "
                     "undo stack; very large deletions may use significant "
@@ -1464,7 +1473,7 @@ void MainWindow::setupMenus() {
     connect(exposureAction, &QAction::triggered, this, [this]() {
         bool ok = false;
         const double value = QInputDialog::getDouble(
-            this, "Tone Mapping Exposure", "Exposure multiplier:",
+            this, tr("Tone Mapping Exposure"), tr("Exposure multiplier:"),
             m_rhiWidget->exposure(), 0.05, 8.0, 2, &ok);
         if (!ok) {
             return;
@@ -1500,7 +1509,7 @@ void MainWindow::setupMenus() {
         const int preset = def.preset;
         connect(action, &QAction::triggered, this, [this, preset]() {
             applyViewPreset(preset);
-            statusBar()->showMessage(QString("View preset %1").arg(preset), 2000);
+            statusBar()->showMessage(tr("View preset %1").arg(preset), 2000);
         });
     }
 
@@ -1591,7 +1600,7 @@ void MainWindow::setupMenus() {
         QAction* action = materialPresetMenu->addAction(name);
         connect(action, &QAction::triggered, this, [this, name]() {
             m_rhiWidget->applyMaterialPreset(name);
-            statusBar()->showMessage("Material preset: " + name, 2000);
+            statusBar()->showMessage(tr("Material preset: ") + name, 2000);
         });
     }
 
@@ -1614,8 +1623,7 @@ void MainWindow::setupMenus() {
     connect(shadowResGroup, &QActionGroup::triggered, this,
             [this](QAction* action) {
                 m_rhiWidget->setShadowMapResolution(action->data().toInt());
-                statusBar()->showMessage(
-                    QString("Shadow map: %1").arg(action->data().toInt()), 2000);
+                statusBar()->showMessage(tr("Shadow map: %1").arg(action->data().toInt()), 2000);
             });
 
     shadowMenu->addSeparator();
@@ -1657,20 +1665,19 @@ void MainWindow::setupMenus() {
     QAction* loadEnvAction = envMenu->addAction(tr("Load &HDRI..."));
     connect(loadEnvAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
-            this, "Load Environment Map", QString(),
+            this, tr("Load Environment Map"), QString(),
             "Environment maps (*.hdr *.exr *.png *.jpg *.jpeg *.bmp)");
         if (path.isEmpty()) {
             return;
         }
         QString error;
         if (!m_rhiWidget->loadEnvironment(path, &error)) {
-            QMessageBox::warning(this, "Load Environment",
+            QMessageBox::warning(this, tr("Load Environment"),
                                  error.isEmpty() ? "Failed to load environment map"
                                                  : error);
             return;
         }
-        statusBar()->showMessage(
-            QString("Environment loaded: %1")
+        statusBar()->showMessage(tr("Environment loaded: %1")
                 .arg(QFileInfo(path).fileName()),
             2000);
         saveEnvironmentSettings();
@@ -1678,7 +1685,7 @@ void MainWindow::setupMenus() {
     QAction* clearEnvAction = envMenu->addAction(tr("&Clear Environment"));
     connect(clearEnvAction, &QAction::triggered, this, [this]() {
         m_rhiWidget->clearEnvironment();
-        statusBar()->showMessage("Environment cleared", 2000);
+        statusBar()->showMessage(tr("Environment cleared"), 2000);
         saveEnvironmentSettings();
     });
     envMenu->addSeparator();
@@ -1686,26 +1693,24 @@ void MainWindow::setupMenus() {
     connect(envIntensityAction, &QAction::triggered, this, [this]() {
         bool ok = false;
         const double value = QInputDialog::getDouble(
-            this, "Environment Intensity", "Intensity:",
+            this, tr("Environment Intensity"), tr("Intensity:"),
             m_rhiWidget->environmentIntensity(), 0.0, 16.0, 2, &ok);
         if (ok) {
             m_rhiWidget->setEnvironmentIntensity(float(value));
             saveEnvironmentSettings();
-            statusBar()->showMessage(
-                QString("Environment intensity: %1").arg(value, 0, 'f', 2), 2000);
+            statusBar()->showMessage(tr("Environment intensity: %1").arg(value, 0, 'f', 2), 2000);
         }
     });
     QAction* envRotationAction = envMenu->addAction(tr("&Rotation (degrees)..."));
     connect(envRotationAction, &QAction::triggered, this, [this]() {
         bool ok = false;
         const double value = QInputDialog::getDouble(
-            this, "Environment Rotation", "Rotation (degrees):",
+            this, tr("Environment Rotation"), tr("Rotation (degrees):"),
             m_rhiWidget->environmentRotationDegrees(), -360.0, 360.0, 1, &ok);
         if (ok) {
             m_rhiWidget->setEnvironmentRotationDegrees(float(value));
             saveEnvironmentSettings();
-            statusBar()->showMessage(
-                QString("Environment rotation: %1 deg").arg(value, 0, 'f', 1),
+            statusBar()->showMessage(tr("Environment rotation: %1 deg").arg(value, 0, 'f', 1),
                 2000);
         }
     });
@@ -1757,28 +1762,28 @@ void MainWindow::setupMenus() {
     connect(distanceAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->setMeasureMode(1);
-            statusBar()->showMessage("Click two points to measure distance", 3000);
+            statusBar()->showMessage(tr("Click two points to measure distance"), 3000);
         }
     });
     QAction* angleAction = measureMenu->addAction(tr("&Angle (3 points)"));
     connect(angleAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->setMeasureMode(2);
-            statusBar()->showMessage("Click three points to measure angle", 3000);
+            statusBar()->showMessage(tr("Click three points to measure angle"), 3000);
         }
     });
     QAction* bboxAction = measureMenu->addAction(tr("&Bounding Box Size"));
     connect(bboxAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->addBoundingBoxMeasurement();
-            statusBar()->showMessage("Bounding box measured", 2000);
+            statusBar()->showMessage(tr("Bounding box measured"), 2000);
         }
     });
     QAction* annotationAction = measureMenu->addAction(tr("Add &Annotation..."));
     connect(annotationAction, &QAction::triggered, this, [this]() {
         if (m_rhiWidget) {
             m_rhiWidget->setMeasureMode(3);
-            statusBar()->showMessage("Click a point to anchor the annotation", 3000);
+            statusBar()->showMessage(tr("Click a point to anchor the annotation"), 3000);
         }
     });
     QAction* showAnnotationsAction =
@@ -1834,15 +1839,15 @@ void MainWindow::setupMenus() {
             return;
         }
         if (m_rhiWidget->animationCount() <= 0) {
-            statusBar()->showMessage("No animation in current model", 3000);
+            statusBar()->showMessage(tr("No animation in current model"), 3000);
             return;
         }
         if (m_rhiWidget->isAnimationPlaying()) {
             m_rhiWidget->pauseAnimation();
-            statusBar()->showMessage("Animation paused", 2000);
+            statusBar()->showMessage(tr("Animation paused"), 2000);
         } else {
             m_rhiWidget->playAnimation(m_rhiWidget->currentAnimation());
-            statusBar()->showMessage("Animation playing", 2000);
+            statusBar()->showMessage(tr("Animation playing"), 2000);
         }
     });
     QAction* stopAction = animationMenu->addAction(tr("&Stop"));
@@ -1855,8 +1860,8 @@ void MainWindow::setupMenus() {
     QAction* animInfoAction = animationMenu->addAction(tr("Animation &Info..."));
     connect(animInfoAction, &QAction::triggered, this, [this]() {
         if (!m_rhiWidget || m_rhiWidget->animationCount() <= 0) {
-            QMessageBox::information(this, "Animation",
-                                     "No animation clips in current model.");
+            QMessageBox::information(this, tr("Animation"),
+                                     tr("No animation clips in current model."));
             return;
         }
         QStringList lines;
@@ -1866,7 +1871,7 @@ void MainWindow::setupMenus() {
                          .arg(m_rhiWidget->animationName(i))
                          .arg(m_rhiWidget->animationDuration(i), 0, 'f', 2);
         }
-        QMessageBox::information(this, "Animation Clips", lines.join("\n"));
+        QMessageBox::information(this, tr("Animation Clips"), lines.join("\n"));
     });
 
     toolsMenu->addSeparator();
@@ -1907,8 +1912,7 @@ void MainWindow::setupMenus() {
       Log::setLevel(level);
       QSettings().setValue("preferences/logLevel", Log::levelName(level));
       qInfo().noquote() << "Log level changed to" << Log::levelName(level);
-      statusBar()->showMessage(
-          QString("Log level: %1").arg(Log::levelName(level)), 3000);
+      statusBar()->showMessage(tr("Log level: %1").arg(Log::levelName(level)), 3000);
     });
 
     QAction* diagnosticPackageAction =
@@ -1926,7 +1930,7 @@ void MainWindow::setupMenus() {
     QAction* exportSceneAction = collabMenu->addAction(tr("&Export Scene State..."));
     connect(exportSceneAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(
-            this, "Export Scene State", "scene_state.json", "JSON (*.json)");
+            this, tr("Export Scene State"), "scene_state.json", "JSON (*.json)");
         if (path.isEmpty()) {
             return;
         }
@@ -1938,7 +1942,7 @@ void MainWindow::setupMenus() {
     QAction* importSceneAction = collabMenu->addAction(tr("&Import Scene State..."));
     connect(importSceneAction, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
-            this, "Import Scene State", QString(), "JSON (*.json)");
+            this, tr("Import Scene State"), QString(), "JSON (*.json)");
         if (path.isEmpty()) {
             return;
         }
@@ -1985,12 +1989,12 @@ void MainWindow::setupMenus() {
     QAction* reloadPluginsAction = toolsMenu->addAction(tr("Reload Script &Plugins"));
     connect(reloadPluginsAction, &QAction::triggered, this, [this]() {
         loadPlugins();
-        statusBar()->showMessage("Script plugins reloaded", 3000);
+        statusBar()->showMessage(tr("Script plugins reloaded"), 3000);
     });
     QAction* reloadNativeAction = toolsMenu->addAction(tr("Reload &C++ Plugins"));
     connect(reloadNativeAction, &QAction::triggered, this, [this]() {
         loadNativePlugins();
-        statusBar()->showMessage("C++ plugins reloaded", 3000);
+        statusBar()->showMessage(tr("C++ plugins reloaded"), 3000);
     });
 
     toolsMenu->addSeparator();
@@ -2006,14 +2010,14 @@ void MainWindow::setupMenus() {
     QMenu* helpMenu = menuBar()->addMenu(tr("&Help"));
     QAction* aboutAction = helpMenu->addAction(tr("&About ModelViewer"));
     connect(aboutAction, &QAction::triggered, this, [this]() {
-        QMessageBox::about(this, "About ModelViewer",
-                           "ModelViewer Qt6 RHI\n"
-                           "Cross-platform 3D model viewer based on Qt RHI.");
+        QMessageBox::about(this, tr("About ModelViewer"),
+                           tr("ModelViewer Qt6 RHI\n"
+                              "Cross-platform 3D model viewer based on Qt RHI."));
     });
 }
 
 void MainWindow::setupDiagnosticsDock() {
-    m_diagnosticsDock = new QDockWidget("Diagnostics", this);
+    m_diagnosticsDock = new QDockWidget(tr("Diagnostics"), this);
     m_diagnosticsDock->setObjectName("DiagnosticsDock");
     m_diagnosticsDock->setAllowedAreas(Qt::BottomDockWidgetArea |
                                        Qt::TopDockWidgetArea);
@@ -2024,7 +2028,7 @@ void MainWindow::setupDiagnosticsDock() {
 }
 
 void MainWindow::setupObjectDock() {
-    auto* dock = new QDockWidget("Objects", this);
+    auto* dock = new QDockWidget(tr("Objects"), this);
     dock->setObjectName("ObjectsDock");
     dock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
 
@@ -2032,7 +2036,7 @@ void MainWindow::setupObjectDock() {
     auto* layout = new QVBoxLayout(panel);
 
     m_objectSearch = new QLineEdit(panel);
-    m_objectSearch->setPlaceholderText("Filter objects...");
+    m_objectSearch->setPlaceholderText(tr("Filter objects..."));
     m_objectSearch->setClearButtonEnabled(true);
     layout->addWidget(m_objectSearch);
 
@@ -2043,45 +2047,45 @@ void MainWindow::setupObjectDock() {
     layout->addWidget(m_objectTree, 1);
 
     auto* buttonRow = new QHBoxLayout();
-    auto* showAllButton = new QPushButton("Show All", panel);
-    auto* hideAllButton = new QPushButton("Hide All", panel);
-    auto* swapButton = new QPushButton("Swap", panel);
+    auto* showAllButton = new QPushButton(tr("Show All"), panel);
+    auto* hideAllButton = new QPushButton(tr("Hide All"), panel);
+    auto* swapButton = new QPushButton(tr("Swap"), panel);
     buttonRow->addWidget(showAllButton);
     buttonRow->addWidget(hideAllButton);
     buttonRow->addWidget(swapButton);
     layout->addLayout(buttonRow);
 
     auto* selectedRow = new QHBoxLayout();
-    auto* showSelectedButton = new QPushButton("Show Sel", panel);
-    auto* hideSelectedButton = new QPushButton("Hide Sel", panel);
-    auto* colorButton = new QPushButton("Color", panel);
+    auto* showSelectedButton = new QPushButton(tr("Show Sel"), panel);
+    auto* hideSelectedButton = new QPushButton(tr("Hide Sel"), panel);
+    auto* colorButton = new QPushButton(tr("Color"), panel);
     selectedRow->addWidget(showSelectedButton);
     selectedRow->addWidget(hideSelectedButton);
     selectedRow->addWidget(colorButton);
     layout->addLayout(selectedRow);
 
     auto* isolateRow = new QHBoxLayout();
-    auto* isolateButton = new QPushButton("Isolate", panel);
-    auto* chainButton = new QPushButton("Parent Chain", panel);
-    auto* restoreButton = new QPushButton("Restore All", panel);
+    auto* isolateButton = new QPushButton(tr("Isolate"), panel);
+    auto* chainButton = new QPushButton(tr("Parent Chain"), panel);
+    auto* restoreButton = new QPushButton(tr("Restore All"), panel);
     isolateRow->addWidget(isolateButton);
     isolateRow->addWidget(chainButton);
     isolateRow->addWidget(restoreButton);
     layout->addLayout(isolateRow);
 
     auto* editRow = new QHBoxLayout();
-    auto* duplicateButton = new QPushButton("Duplicate", panel);
-    auto* renameButton = new QPushButton("Rename", panel);
-    auto* deleteButton = new QPushButton("Delete", panel);
+    auto* duplicateButton = new QPushButton(tr("Duplicate"), panel);
+    auto* renameButton = new QPushButton(tr("Rename"), panel);
+    auto* deleteButton = new QPushButton(tr("Delete"), panel);
     editRow->addWidget(duplicateButton);
     editRow->addWidget(renameButton);
     editRow->addWidget(deleteButton);
     layout->addLayout(editRow);
 
-    m_objectLabel = new QLabel("No selection", panel);
+    m_objectLabel = new QLabel(tr("No selection"), panel);
     layout->addWidget(m_objectLabel);
 
-    auto* transformGroup = new QGroupBox("Transform", panel);
+    auto* transformGroup = new QGroupBox(tr("Transform"), panel);
     auto* grid = new QGridLayout(transformGroup);
     const char* labels[3] = {"X", "Y", "Z"};
 
@@ -2101,9 +2105,9 @@ void MainWindow::setupObjectDock() {
         m_scaleSpin[i] = createSpin(0.01, 1000.0, 0.1, 1.0);
     }
 
-    grid->addWidget(new QLabel("Translate"), 0, 0);
-    grid->addWidget(new QLabel("Rotate (deg)"), 1, 0);
-    grid->addWidget(new QLabel("Scale"), 2, 0);
+    grid->addWidget(new QLabel(tr("Translate")), 0, 0);
+    grid->addWidget(new QLabel(tr("Rotate (deg)")), 1, 0);
+    grid->addWidget(new QLabel(tr("Scale")), 2, 0);
     for (int i = 0; i < 3; ++i) {
         grid->addWidget(new QLabel(QString::fromLatin1(labels[i])), 0, 1 + i * 2);
         grid->addWidget(m_translateSpin[i], 0, 2 + i * 2);
@@ -2124,7 +2128,7 @@ void MainWindow::setupObjectDock() {
     }
 
     // C3：变换面板局部/世界坐标切换（与“Reset Transform”同一行，避免增加最小高度）
-    m_worldSpaceCheck = new QCheckBox("World", panel);
+    m_worldSpaceCheck = new QCheckBox(tr("World"), panel);
     m_worldSpaceCheck->setChecked(m_transformWorldSpace);
     m_worldSpaceCheck->setToolTip(
         "Show and edit transforms in world space instead of local/parent space");
@@ -2140,7 +2144,7 @@ void MainWindow::setupObjectDock() {
     layout->addWidget(transformGroup);
 
     auto* resetRow = new QHBoxLayout();
-    auto* resetTransformButton = new QPushButton("Reset Transform", panel);
+    auto* resetTransformButton = new QPushButton(tr("Reset Transform"), panel);
     resetRow->addWidget(resetTransformButton);
     resetRow->addWidget(m_worldSpaceCheck);
     resetRow->addStretch();
@@ -2574,7 +2578,7 @@ void MainWindow::updateTransformUi() {
             m_scaleSpin[i]->setValue(params.scale[i]);
         }
         m_objectLabel->setText(
-            QString("Node: %1 (%2 objects)")
+            tr("Node: %1 (%2 objects)")
                 .arg(m_rhiWidget->sceneNodeName(m_selectedNode))
                 .arg(m_rhiWidget->sceneNodeMeshes(m_selectedNode).size()));
         m_updatingObjectUi = false;
@@ -2596,12 +2600,12 @@ void MainWindow::updateTransformUi() {
         const int count = m_rhiWidget->selectedMeshCount();
         if (count > 1) {
             m_objectLabel->setText(
-                QString("Selected: %1 objects (%2)")
+                tr("Selected: %1 objects (%2)")
                     .arg(count)
                     .arg(m_rhiWidget->meshName(row)));
         } else {
             m_objectLabel->setText(
-                QString("Selected: %1").arg(m_rhiWidget->meshName(row)));
+                tr("Selected: %1").arg(m_rhiWidget->meshName(row)));
         }
     } else {
         for (int i = 0; i < 3; ++i) {
@@ -2609,7 +2613,7 @@ void MainWindow::updateTransformUi() {
             m_rotateSpin[i]->setValue(0.0);
             m_scaleSpin[i]->setValue(1.0);
         }
-        m_objectLabel->setText("No selection");
+        m_objectLabel->setText(tr("No selection"));
     }
     m_updatingObjectUi = false;
 }
@@ -2665,7 +2669,7 @@ void MainWindow::onObjectItemChanged(QTreeWidgetItem* item, int column) {
         m_rhiWidget->setMeshVisible(index, checked);
     }
     m_updatingObjectUi = false;
-    pushMeshStateCommand(before, checked ? "Show Objects" : "Hide Objects");
+    pushMeshStateCommand(before, checked ? tr("Show Objects") : tr("Hide Objects"));
     refreshObjectList();
 }
 
@@ -2870,7 +2874,7 @@ void MainWindow::onTransformCommitted() {
         }
         pushMeshStateCommand(
             m_worldEditBefore,
-            QString("Transform %1 Object(s)").arg(m_worldEditBefore.size()));
+            tr("Transform %1 Object(s)").arg(m_worldEditBefore.size()));
         m_worldEditBefore.clear();
         m_worldEditBase.clear();
         rebuildMeshParamsFromWidget();
@@ -2898,7 +2902,7 @@ void MainWindow::onTransformCommitted() {
             before.append(state);
         }
         pushMeshStateCommand(
-            before, QString("Transform %1 Object(s)").arg(selection.size()));
+            before, tr("Transform %1 Object(s)").arg(selection.size()));
         for (int index : selection) {
             if (index >= 0 && index < m_committedParams.size()) {
                 m_committedParams[index] = m_meshParams[index];
@@ -3032,7 +3036,7 @@ void MainWindow::onResetTransform() {
         }
     }
     m_updatingObjectUi = false;
-    pushMeshStateCommand(before, "Reset Transform");
+    pushMeshStateCommand(before, tr("Reset Transform"));
     rebuildMeshParamsFromWidget();
     refreshObjectList();
 }
@@ -3049,7 +3053,7 @@ void MainWindow::onShowAllObjects() {
     m_updatingObjectUi = true;
     m_rhiWidget->showAllMeshes(true);
     m_updatingObjectUi = false;
-    pushMeshStateCommand(before, "Show All Objects");
+    pushMeshStateCommand(before, tr("Show All Objects"));
     refreshObjectList();
 }
 
@@ -3065,7 +3069,7 @@ void MainWindow::onHideAllObjects() {
     m_updatingObjectUi = true;
     m_rhiWidget->showAllMeshes(false);
     m_updatingObjectUi = false;
-    pushMeshStateCommand(before, "Hide All Objects");
+    pushMeshStateCommand(before, tr("Hide All Objects"));
     refreshObjectList();
 }
 
@@ -3081,7 +3085,7 @@ void MainWindow::onSwapVisibility() {
     m_updatingObjectUi = true;
     m_rhiWidget->swapMeshVisibility();
     m_updatingObjectUi = false;
-    pushMeshStateCommand(before, "Swap Visibility");
+    pushMeshStateCommand(before, tr("Swap Visibility"));
     refreshObjectList();
 }
 
@@ -3091,7 +3095,7 @@ void MainWindow::onShowSelectedObjects(bool visible) {
     }
     const QVector<int> selection = m_rhiWidget->selectedMeshes();
     if (selection.isEmpty()) {
-        statusBar()->showMessage("Select an object first", 2000);
+        statusBar()->showMessage(tr("Select an object first"), 2000);
         return;
     }
     const QVector<MeshEditState> before = captureMeshStates(selection);
@@ -3100,11 +3104,10 @@ void MainWindow::onShowSelectedObjects(bool visible) {
         m_rhiWidget->setMeshVisible(index, visible);
     }
     m_updatingObjectUi = false;
-    pushMeshStateCommand(before, visible ? "Show Objects" : "Hide Objects");
+    pushMeshStateCommand(before, visible ? tr("Show Objects") : tr("Hide Objects"));
     refreshObjectList();
-    statusBar()->showMessage(
-        QString("%1 %2 selected object(s)")
-            .arg(visible ? "Shown" : "Hidden")
+    statusBar()->showMessage(tr("%1 %2 selected object(s)")
+            .arg(visible ? tr("Shown") : tr("Hidden"))
             .arg(selection.size()),
         2000);
 }
@@ -3115,7 +3118,7 @@ void MainWindow::onColorSelectedObjects() {
     }
     const QVector<int> selection = m_rhiWidget->selectedMeshes();
     if (selection.isEmpty()) {
-        statusBar()->showMessage("Select an object first", 2000);
+        statusBar()->showMessage(tr("Select an object first"), 2000);
         return;
     }
 
@@ -3125,7 +3128,7 @@ void MainWindow::onColorSelectedObjects() {
         qBound(0.0f, current.diffuse.y(), 1.0f),
         qBound(0.0f, current.diffuse.z(), 1.0f));
     const QColor color = QColorDialog::getColor(
-        initial, this, "Assign Color to Selected");
+        initial, this, tr("Assign Color to Selected"));
     if (!color.isValid()) {
         return;
     }
@@ -3138,10 +3141,9 @@ void MainWindow::onColorSelectedObjects() {
         setMeshColor(index, rgb);
     }
     m_updatingObjectUi = false;
-    pushMeshStateCommand(before, "Assign Color");
+    pushMeshStateCommand(before, tr("Assign Color"));
     refreshObjectList();
-    statusBar()->showMessage(
-        QString("Color applied to %1 object(s)").arg(selection.size()), 2000);
+    statusBar()->showMessage(tr("Color applied to %1 object(s)").arg(selection.size()), 2000);
 }
 
 void MainWindow::onIsolateSelection() {
@@ -3150,7 +3152,7 @@ void MainWindow::onIsolateSelection() {
     }
     const QVector<int> keep = m_rhiWidget->selectedMeshes();
     if (keep.isEmpty()) {
-        statusBar()->showMessage("Select an object first", 2000);
+        statusBar()->showMessage(tr("Select an object first"), 2000);
         return;
     }
     QVector<int> all;
@@ -3163,10 +3165,9 @@ void MainWindow::onIsolateSelection() {
         m_rhiWidget->setMeshVisible(i, keep.contains(i));
     }
     m_updatingObjectUi = false;
-    pushMeshStateCommand(before, "Isolate Objects");
+    pushMeshStateCommand(before, tr("Isolate Objects"));
     refreshObjectList();
-    statusBar()->showMessage(
-        QString("Isolated %1 object(s)").arg(keep.size()), 2000);
+    statusBar()->showMessage(tr("Isolated %1 object(s)").arg(keep.size()), 2000);
 }
 
 void MainWindow::onShowParentChain() {
@@ -3194,7 +3195,7 @@ void MainWindow::onShowParentChain() {
     }
 
     if (keep.isEmpty()) {
-        statusBar()->showMessage("Select an object first", 2000);
+        statusBar()->showMessage(tr("Select an object first"), 2000);
         return;
     }
     QVector<int> all;
@@ -3207,10 +3208,9 @@ void MainWindow::onShowParentChain() {
         m_rhiWidget->setMeshVisible(i, keep.contains(i));
     }
     m_updatingObjectUi = false;
-    pushMeshStateCommand(before, "Show Parent Chain");
+    pushMeshStateCommand(before, tr("Show Parent Chain"));
     refreshObjectList();
-    statusBar()->showMessage(
-        QString("Showing parent chain with %1 object(s)").arg(keep.size()), 2000);
+    statusBar()->showMessage(tr("Showing parent chain with %1 object(s)").arg(keep.size()), 2000);
 }
 
 void MainWindow::onManageMeasurements() {
@@ -3219,33 +3219,33 @@ void MainWindow::onManageMeasurements() {
     }
 
     QDialog dialog(this);
-    dialog.setWindowTitle("Annotations & Measurements");
+    dialog.setWindowTitle(tr("Annotations & Measurements"));
     dialog.resize(500, 480);
     auto* layout = new QVBoxLayout(&dialog);
 
-    auto* annotationGroup = new QGroupBox("Annotations", &dialog);
+    auto* annotationGroup = new QGroupBox(tr("Annotations"), &dialog);
     auto* annotationLayout = new QVBoxLayout(annotationGroup);
     auto* annotationList = new QListWidget(annotationGroup);
     annotationLayout->addWidget(annotationList);
     auto* annotationButtons = new QHBoxLayout();
     auto* deleteAnnotationButton =
-        new QPushButton("Delete Selected", annotationGroup);
-    auto* clearAnnotationButton = new QPushButton("Clear All", annotationGroup);
+        new QPushButton(tr("Delete Selected"), annotationGroup);
+    auto* clearAnnotationButton = new QPushButton(tr("Clear All"), annotationGroup);
     annotationButtons->addWidget(deleteAnnotationButton);
     annotationButtons->addWidget(clearAnnotationButton);
     annotationButtons->addStretch();
     annotationLayout->addLayout(annotationButtons);
     layout->addWidget(annotationGroup, 1);
 
-    auto* measurementGroup = new QGroupBox("Measurements", &dialog);
+    auto* measurementGroup = new QGroupBox(tr("Measurements"), &dialog);
     auto* measurementLayout = new QVBoxLayout(measurementGroup);
     auto* measurementList = new QListWidget(measurementGroup);
     measurementLayout->addWidget(measurementList);
     auto* measurementButtons = new QHBoxLayout();
     auto* deleteMeasurementButton =
-        new QPushButton("Delete Selected", measurementGroup);
+        new QPushButton(tr("Delete Selected"), measurementGroup);
     auto* clearMeasurementButton =
-        new QPushButton("Clear All", measurementGroup);
+        new QPushButton(tr("Clear All"), measurementGroup);
     measurementButtons->addWidget(deleteMeasurementButton);
     measurementButtons->addWidget(clearMeasurementButton);
     measurementButtons->addStretch();
@@ -3254,7 +3254,7 @@ void MainWindow::onManageMeasurements() {
 
     auto* closeRow = new QHBoxLayout();
     closeRow->addStretch();
-    auto* closeButton = new QPushButton("Close", &dialog);
+    auto* closeButton = new QPushButton(tr("Close"), &dialog);
     closeRow->addWidget(closeButton);
     layout->addLayout(closeRow);
 
@@ -3313,13 +3313,12 @@ void MainWindow::onDuplicateObject() {
     }
     QVector<int> selection = m_rhiWidget->selectedMeshes();
     if (selection.isEmpty()) {
-        statusBar()->showMessage("Select an object first", 2000);
+        statusBar()->showMessage(tr("Select an object first"), 2000);
         return;
     }
     std::sort(selection.begin(), selection.end());
     m_undoStack->push(new DuplicateMeshesCommand(this, selection));
-    statusBar()->showMessage(
-        QString("Duplicated %1 object(s)").arg(selection.size()), 2000);
+    statusBar()->showMessage(tr("Duplicated %1 object(s)").arg(selection.size()), 2000);
 }
 
 void MainWindow::onRenameObject() {
@@ -3328,13 +3327,13 @@ void MainWindow::onRenameObject() {
     }
     const int index = m_rhiWidget->selectedMesh();
     if (index < 0) {
-        statusBar()->showMessage("Select an object first", 2000);
+        statusBar()->showMessage(tr("Select an object first"), 2000);
         return;
     }
 
     bool ok = false;
     const QString name = QInputDialog::getText(
-        this, "Rename Object", "Name:", QLineEdit::Normal,
+        this, tr("Rename Object"), tr("Name:"), QLineEdit::Normal,
         m_rhiWidget->meshName(index), &ok);
     if (!ok) {
         return;
@@ -3342,9 +3341,9 @@ void MainWindow::onRenameObject() {
     const QVector<MeshEditState> before =
         captureMeshStates(QVector<int>{index});
     if (m_rhiWidget->renameMeshAt(index, name)) {
-        pushMeshStateCommand(before, "Rename Object");
+        pushMeshStateCommand(before, tr("Rename Object"));
         refreshObjectList();
-        statusBar()->showMessage("Object renamed", 2000);
+        statusBar()->showMessage(tr("Object renamed"), 2000);
     }
 }
 
@@ -3354,7 +3353,7 @@ void MainWindow::onDeleteObject() {
     }
     QVector<int> selection = m_rhiWidget->selectedMeshes();
     if (selection.isEmpty()) {
-        statusBar()->showMessage("Select an object first", 2000);
+        statusBar()->showMessage(tr("Select an object first"), 2000);
         return;
     }
 
@@ -3380,8 +3379,7 @@ void MainWindow::onDeleteObject() {
         return;
     }
     m_undoStack->push(new DeleteMeshesCommand(this, snapshots, selection));
-    statusBar()->showMessage(
-        QString("Deleted %1 object(s)").arg(snapshots.size()), 2000);
+    statusBar()->showMessage(tr("Deleted %1 object(s)").arg(snapshots.size()), 2000);
 }
 
 #ifdef Q_OS_WIN
@@ -3413,12 +3411,12 @@ bool writeHkcuString(const QString& subKey, const QString& valueName,
 void MainWindow::onFileAssociations() {
 #ifndef Q_OS_WIN
     QMessageBox::information(
-        this, "File Associations",
-        "File associations are provided by the platform installer on this OS.");
+        this, tr("File Associations"),
+        tr("File associations are provided by the platform installer on this OS."));
     return;
 #else
     QMessageBox box(this);
-    box.setWindowTitle("File Associations");
+    box.setWindowTitle(tr("File Associations"));
     box.setIcon(QMessageBox::Question);
     box.setText(
         "Add ModelViewer to the Windows \"Open with\" list for common 3D "
@@ -3439,12 +3437,12 @@ void MainWindow::onFileAssociations() {
     const bool enable = (clicked == registerButton);
     QString error;
     if (!applyFileAssociations(enable, &error)) {
-        QMessageBox::warning(this, "File Associations", error);
+        QMessageBox::warning(this, tr("File Associations"), error);
         return;
     }
     statusBar()->showMessage(
-        enable ? "Added to the Windows Open with list"
-               : "File associations removed",
+        enable ? tr("Added to the Windows Open with list")
+               : tr("File associations removed"),
         3000);
 #endif
 }
@@ -3815,19 +3813,19 @@ void MainWindow::onExportDiagnosticPackage() {
         QString("ModelViewer_diagnostics_%1.zip")
             .arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
     const QString path = QFileDialog::getSaveFileName(
-        this, "Export Diagnostic Package", suggested,
+        this, tr("Export Diagnostic Package"), suggested,
         "Zip Archives (*.zip);;All Files (*)");
     if (path.isEmpty()) {
         return;
     }
     if (saveDiagnosticPackage(path)) {
         QMessageBox::information(
-            this, "Export Diagnostic Package",
-            QString("Package saved:\n%1\n\nLog file:\n%2")
+            this, tr("Export Diagnostic Package"),
+            tr("Package saved:\n%1\n\nLog file:\n%2")
                 .arg(path, Log::logFilePath()));
     } else {
-        QMessageBox::warning(this, "Export Diagnostic Package",
-                             QString("Failed to write package:\n%1").arg(path));
+        QMessageBox::warning(this, tr("Export Diagnostic Package"),
+                             tr("Failed to write package:\n%1").arg(path));
     }
 }
 
@@ -3853,7 +3851,7 @@ void MainWindow::setRenderModeInternal(int mode) {
     }
 
     m_rhiWidget->setRenderMode(mode);
-    statusBar()->showMessage("Render mode: " + modeName(mode));
+    statusBar()->showMessage(tr("Render mode: ") + modeName(mode));
 }
 
 void MainWindow::toggleRenderMode(int mode) {
@@ -3879,7 +3877,7 @@ void MainWindow::applyDisplayStyle(int style) {
         }
     }
     m_rhiWidget->setDisplayStyle(style);
-    statusBar()->showMessage("Display style: " + displayStyleName(style), 2000);
+    statusBar()->showMessage(tr("Display style: ") + displayStyleName(style), 2000);
 }
 
 void MainWindow::setMultiView(bool enabled) {
@@ -3920,7 +3918,7 @@ void MainWindow::setFxaaEnabled(bool enabled) {
         m_actionFxaa->setChecked(enabled);
     }
     m_rhiWidget->setPostProcessing(enabled, m_rhiWidget->isAoEnabled());
-    statusBar()->showMessage(enabled ? "FXAA: on" : "FXAA: off", 2000);
+    statusBar()->showMessage(enabled ? tr("FXAA: on") : tr("FXAA: off"), 2000);
 }
 
 void MainWindow::setAoEnabled(bool enabled) {
@@ -3929,7 +3927,7 @@ void MainWindow::setAoEnabled(bool enabled) {
         m_actionAo->setChecked(enabled);
     }
     m_rhiWidget->setPostProcessing(m_rhiWidget->isFxaaEnabled(), enabled);
-    statusBar()->showMessage(enabled ? "Depth AO: on" : "Depth AO: off", 2000);
+    statusBar()->showMessage(enabled ? tr("Depth AO: on") : tr("Depth AO: off"), 2000);
 }
 
 void MainWindow::setToneMappingEnabled(bool enabled) {
@@ -3944,8 +3942,8 @@ void MainWindow::setToneMappingEnabled(bool enabled) {
         m_rhiWidget->setMsaaSampleCount(1);
     }
 
-    statusBar()->showMessage(enabled ? "Tone mapping (ACES): on"
-                                     : "Tone mapping (ACES): off",
+    statusBar()->showMessage(enabled ? tr("Tone mapping (ACES): on")
+                                     : tr("Tone mapping (ACES): off"),
                              2000);
 }
 
@@ -4593,7 +4591,7 @@ bool MainWindow::saveProjectTo(const QString& path, bool packAssets) {
         m_tabs->setTabText(m_currentDoc, QFileInfo(path).fileName());
     }
     addRecentFile(path);
-    statusBar()->showMessage("Project saved: " + path, 3000);
+    statusBar()->showMessage(tr("Project saved: ") + path, 3000);
     return true;
 }
 
@@ -4604,7 +4602,7 @@ bool MainWindow::saveProjectInternal(bool saveAs, bool packAssets) {
     QString path = m_currentProjectPath;
     if (saveAs || path.isEmpty()) {
         path = QFileDialog::getSaveFileName(
-            this, packAssets ? "Save Project with Assets" : "Save Project",
+            this, packAssets ? tr("Save Project with Assets") : tr("Save Project"),
             path, "ModelViewer Project (*.mvproj)");
         if (path.isEmpty()) {
             return false;
@@ -4674,8 +4672,8 @@ bool MainWindow::openProject(const QString& path) {
         }
         if (m_loadWatcher.isRunning()) {
             QMessageBox::information(
-                this, "Open Project",
-                "A model is currently loading. Try again when it finishes.");
+                this, tr("Open Project"),
+                tr("A model is currently loading. Try again when it finishes."));
             return false;
         }
         m_pendingProjectState = root;
@@ -4688,8 +4686,7 @@ bool MainWindow::openProject(const QString& path) {
     if (m_rhiWidget && m_rhiWidget->meshCount() > 0) {
         return applyProject();
     }
-    statusBar()->showMessage(
-        "Project references a model that could not be found", 4000);
+    statusBar()->showMessage(tr("Project references a model that could not be found"), 4000);
     return false;
 }
 
@@ -4710,14 +4707,14 @@ void MainWindow::onToggleLocalSync(bool enabled) {
 
     if (!enabled) {
         m_syncTimer->stop();
-        statusBar()->showMessage("Local sync stopped", 2000);
+        statusBar()->showMessage(tr("Local sync stopped"), 2000);
         return;
     }
 
     m_syncPath = QDir::temp().filePath("modelviewer_scene_sync.json");
     m_lastSyncHash.clear();
     m_syncTimer->start();
-    statusBar()->showMessage("Local sync: " + m_syncPath, 5000);
+    statusBar()->showMessage(tr("Local sync: ") + m_syncPath, 5000);
 }
 
 void MainWindow::onSyncTick() {
@@ -4740,7 +4737,7 @@ void MainWindow::onSyncTick() {
                 document.isObject()) {
                 QString error;
                 if (applySceneState(document.object(), &error)) {
-                    statusBar()->showMessage("Scene synced from shared file",
+                    statusBar()->showMessage(tr("Scene synced from shared file"),
                                              2000);
                 }
             }
@@ -4817,37 +4814,36 @@ void MainWindow::disconnectCollabSession() {
         m_collab->disconnectSession();
     }
     m_lastNetHash.clear();
-    statusBar()->showMessage("Collaboration disconnected", 3000);
+    statusBar()->showMessage(tr("Collaboration disconnected"), 3000);
 }
 
 void MainWindow::onHostSession() {
     bool ok = false;
-    const int port = QInputDialog::getInt(this, "Host Collaboration",
-                                          "Listen port:", 45454, 1, 65535, 1,
+    const int port = QInputDialog::getInt(this, tr("Host Collaboration"),
+                                          tr("Listen port:"), 45454, 1, 65535, 1,
                                           &ok);
     if (!ok) {
         return;
     }
     bool tokenOk = false;
     const QString token = QInputDialog::getText(
-        this, "Host Collaboration", "Session token (optional):",
+        this, tr("Host Collaboration"), tr("Session token (optional):"),
         QLineEdit::Password, QString(), &tokenOk);
     if (!tokenOk) {
         return;
     }
     if (hostCollabSession(quint16(port), token)) {
-        statusBar()->showMessage(
-            QString("Hosting collaboration on port %1").arg(port), 5000);
+        statusBar()->showMessage(tr("Hosting collaboration on port %1").arg(port), 5000);
     } else {
-        QMessageBox::warning(this, "Collaboration",
-                             "Failed to listen on the selected port.");
+        QMessageBox::warning(this, tr("Collaboration"),
+                             tr("Failed to listen on the selected port."));
     }
 }
 
 void MainWindow::onJoinSession() {
     bool ok = false;
     const QString address = QInputDialog::getText(
-        this, "Join Collaboration", "Host:port", QLineEdit::Normal,
+        this, tr("Join Collaboration"), tr("Host:port"), QLineEdit::Normal,
         "127.0.0.1:45454", &ok);
     if (!ok || address.trimmed().isEmpty()) {
         return;
@@ -4855,29 +4851,28 @@ void MainWindow::onJoinSession() {
 
     const int separator = address.lastIndexOf(':');
     if (separator <= 0 || separator + 1 >= address.size()) {
-        QMessageBox::warning(this, "Collaboration",
-                             "Use the form host:port.");
+        QMessageBox::warning(this, tr("Collaboration"),
+                             tr("Use the form host:port."));
         return;
     }
 
     const QString host = address.left(separator).trimmed();
     const quint16 port = quint16(address.mid(separator + 1).toUInt());
     if (port == 0) {
-        QMessageBox::warning(this, "Collaboration", "Invalid port.");
+        QMessageBox::warning(this, tr("Collaboration"), tr("Invalid port."));
         return;
     }
 
     bool tokenOk = false;
     const QString token = QInputDialog::getText(
-        this, "Join Collaboration", "Session token (optional):",
+        this, tr("Join Collaboration"), tr("Session token (optional):"),
         QLineEdit::Password, QString(), &tokenOk);
     if (!tokenOk) {
         return;
     }
 
     if (joinCollabSession(host, port, token)) {
-        statusBar()->showMessage(
-            QString("Joining collaboration at %1:%2").arg(host).arg(port),
+        statusBar()->showMessage(tr("Joining collaboration at %1:%2").arg(host).arg(port),
             5000);
     }
 }
@@ -4957,7 +4952,7 @@ void MainWindow::handleRemoteSceneState(const QJsonObject& state) {
     m_remoteApplying = false;
     if (!applied) {
         statusBar()->showMessage(
-            error.isEmpty() ? "Invalid remote scene state" : error, 4000);
+            error.isEmpty() ? tr("Invalid remote scene state") : error, 4000);
         return;
     }
 
@@ -4965,7 +4960,7 @@ void MainWindow::handleRemoteSceneState(const QJsonObject& state) {
     m_lastNetHash = QCryptographicHash::hash(
         QJsonDocument(captureSceneState()).toJson(QJsonDocument::Compact),
         QCryptographicHash::Sha1);
-    statusBar()->showMessage("Remote scene applied", 2000);
+    statusBar()->showMessage(tr("Remote scene applied"), 2000);
 }
 
 void MainWindow::onScriptConsole() {
@@ -5024,7 +5019,7 @@ void MainWindow::setToolMode(int mode) {
         }
     }
     m_rhiWidget->setToolMode(static_cast<ToolMode>(mode));
-    statusBar()->showMessage("Tool: " + toolName(mode), 2000);
+    statusBar()->showMessage(tr("Tool: ") + toolName(mode), 2000);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
@@ -5076,7 +5071,7 @@ void MainWindow::openModel(const QString& path) {
         return;
     }
     if (m_loadWatcher.isRunning()) {
-        QMessageBox::information(this, "Loading", "A model is already being loaded.");
+        QMessageBox::information(this, tr("Loading"), tr("A model is already being loaded."));
         return;
     }
 
@@ -5095,7 +5090,7 @@ void MainWindow::openModel(const QString& path) {
         m_openAction->setEnabled(false);
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    statusBar()->showMessage("Loading: " + QFileInfo(path).fileName());
+    statusBar()->showMessage(tr("Loading: ") + QFileInfo(path).fileName());
 
     m_loadWatcher.setFuture(QtConcurrent::run([path]() {
         ModelLoader loader;
@@ -5124,8 +5119,8 @@ void MainWindow::onLoadFinished() {
                 ? QString("Failed to load model:\n%1").arg(path)
                 : asset.errorMessage;
         qCritical().noquote() << reason;
-        QMessageBox::warning(this, "Load Model", reason);
-        statusBar()->showMessage("Load failed", 3000);
+        QMessageBox::warning(this, tr("Load Model"), reason);
+        statusBar()->showMessage(tr("Load failed"), 3000);
         m_tabs->setTabText(target, "Untitled");
         m_hasPendingProject = false;
         m_pendingProjectState = QJsonObject();
@@ -5166,7 +5161,7 @@ void MainWindow::onLoadFinished() {
                 m_undoStack->setClean();
             }
             addRecentFile(projectPath);
-            statusBar()->showMessage("Project opened: " + projectPath, 3000);
+            statusBar()->showMessage(tr("Project opened: ") + projectPath, 3000);
         } else if (!applied) {
             statusBar()->showMessage(error, 4000);
         }
@@ -5200,7 +5195,7 @@ void MainWindow::onLoadFinished() {
 
 void MainWindow::onOpenFile() {
     const QString path = QFileDialog::getOpenFileName(
-        this, "Open Model File", QString(),
+        this, tr("Open Model File"), QString(),
         "Model Files (*.obj *.stl *.fbx *.dae *.ply *.gltf *.glb *.3ds *.x *.off *.dxf);;"
         "All Files (*)");
 
@@ -5209,8 +5204,8 @@ void MainWindow::onOpenFile() {
 
 void MainWindow::loadRecentFile(const QString& path) {
     if (!QFileInfo::exists(path)) {
-        QMessageBox::warning(this, "Recent File",
-                             QString("File no longer exists:\n%1").arg(path));
+        QMessageBox::warning(this, tr("Recent File"),
+                             tr("File no longer exists:\n%1").arg(path));
         m_recentFiles.removeAll(path);
         QSettings settings;
         settings.setValue("recentFiles", m_recentFiles);
@@ -5219,7 +5214,7 @@ void MainWindow::loadRecentFile(const QString& path) {
     }
     if (QFileInfo(path).suffix().compare("mvproj", Qt::CaseInsensitive) == 0) {
         if (!openProject(path)) {
-            statusBar()->showMessage("Failed to open project: " + path, 4000);
+            statusBar()->showMessage(tr("Failed to open project: ") + path, 4000);
         }
         return;
     }
@@ -5278,7 +5273,7 @@ void MainWindow::updateRecentMenu() {
                 QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
 #endif
         });
-        QAction* pinAction = entry->addAction(pinned ? "Unpin" : "Pin to Top");
+        QAction* pinAction = entry->addAction(pinned ? tr("Unpin") : tr("Pin to Top"));
         connect(pinAction, &QAction::triggered, this, [this, path, pinned]() {
             if (pinned) {
                 m_pinnedFiles.removeAll(path);
@@ -5334,7 +5329,8 @@ void MainWindow::onProjectionChanged(bool orthographic) {
 
 void MainWindow::onToggleMultiView(bool enabled) {
     m_rhiWidget->setMultiView(enabled);
-    statusBar()->showMessage(enabled ? "Multi-view enabled" : "Multi-view disabled", 2000);
+    statusBar()->showMessage(enabled ? tr("Multi-view enabled")
+                                     : tr("Multi-view disabled"), 2000);
 }
 
 void MainWindow::onToggleAxis(bool visible) {
@@ -5362,7 +5358,7 @@ void MainWindow::onMaterialSettings() {
                 m_rhiWidget->setMeshMaterial(index, dialog.getMaterial());
             }
             m_updatingObjectUi = false;
-            pushMeshStateCommand(before, "Update Material");
+            pushMeshStateCommand(before, tr("Update Material"));
             refreshObjectList();
             statusBar()->showMessage(
                 selection.size() > 1
@@ -5373,7 +5369,7 @@ void MainWindow::onMaterialSettings() {
                 2000);
         } else {
             m_rhiWidget->setMaterial(dialog.getMaterial());
-            statusBar()->showMessage("Material updated for all objects", 2000);
+            statusBar()->showMessage(tr("Material updated for all objects"), 2000);
         }
     }
 }
@@ -5435,7 +5431,7 @@ void MainWindow::onBackgroundSettings() {
 void MainWindow::onClippingSettings() {
     const BoundingBox bbox = m_rhiWidget->sceneBoundingBox();
     if (bbox.isEmpty()) {
-        QMessageBox::information(this, "Clipping Plane", "Please load a model first.");
+        QMessageBox::information(this, tr("Clipping Plane"), tr("Please load a model first."));
         return;
     }
 
@@ -5448,7 +5444,7 @@ void MainWindow::onClippingSettings() {
     }
 
     const double offset = QInputDialog::getDouble(
-        this, "Clipping Plane", "Offset (-1 .. 1):", 0.0, -1.0, 1.0, 2, &ok);
+        this, tr("Clipping Plane"), tr("Offset (-1 .. 1):"), 0.0, -1.0, 1.0, 2, &ok);
     if (!ok) {
         return;
     }
@@ -5466,7 +5462,7 @@ void MainWindow::onClippingSettings() {
     }
 
     m_rhiWidget->setClippingPlane(plane);
-    statusBar()->showMessage("Clipping plane updated", 2000);
+    statusBar()->showMessage(tr("Clipping plane updated"), 2000);
 }
 
 void MainWindow::onNormalLengthSettings() {
@@ -5475,7 +5471,7 @@ void MainWindow::onNormalLengthSettings() {
 
     bool ok = false;
     const double length = QInputDialog::getDouble(
-        this, "Normal Length", "Normal line length:", radius * 0.15,
+        this, tr("Normal Length"), tr("Normal line length:"), radius * 0.15,
         0.001, radius * 10.0, 3, &ok);
     if (!ok) {
         return;
@@ -5485,7 +5481,7 @@ void MainWindow::onNormalLengthSettings() {
 
 void MainWindow::onScreenshot() {
     const QString path = QFileDialog::getSaveFileName(
-        this, "Save Screenshot", QString(),
+        this, tr("Save Screenshot"), QString(),
         "PNG Files (*.png);;JPEG Files (*.jpg);;BMP Files (*.bmp);;All Files (*)");
     if (path.isEmpty()) {
         return;
@@ -5493,7 +5489,7 @@ void MainWindow::onScreenshot() {
 
     bool ok = false;
     const QString resolution = QInputDialog::getText(
-        this, "Screenshot", "Resolution (WxH, empty = current):",
+        this, tr("Screenshot"), tr("Resolution (WxH, empty = current):"),
         QLineEdit::Normal, QString(), &ok);
     if (!ok) {
         return;
@@ -5514,7 +5510,7 @@ void MainWindow::onScreenshot() {
         int quality = 95;
         if (format == "jpg" || format == "jpeg") {
             quality = QInputDialog::getInt(
-                this, "JPEG Quality", "Select quality (0-100):", 95, 0, 100, 1, &ok);
+                this, tr("JPEG Quality"), tr("Select quality (0-100):"), 95, 0, 100, 1, &ok);
             if (!ok) {
                 return;
             }
@@ -5523,9 +5519,9 @@ void MainWindow::onScreenshot() {
     }
 
     if (success) {
-        statusBar()->showMessage("Screenshot saved: " + path, 3000);
+        statusBar()->showMessage(tr("Screenshot saved: ") + path, 3000);
     } else {
-        QMessageBox::warning(this, "Screenshot", "Failed to save screenshot.");
+        QMessageBox::warning(this, tr("Screenshot"), tr("Failed to save screenshot."));
     }
 }
 
@@ -5578,7 +5574,7 @@ bool MainWindow::exportMeshesTo(const QString& path, QString* errorMessage) {
 
 void MainWindow::onExportModel() {
     QString path = QFileDialog::getSaveFileName(
-        this, "Export Model", m_currentFilePath,
+        this, tr("Export Model"), m_currentFilePath,
         "glTF Binary (*.glb);;Wavefront OBJ (*.obj);;STL (*.stl)");
     if (path.isEmpty()) {
         return;
@@ -5589,10 +5585,10 @@ void MainWindow::onExportModel() {
 
     QString error;
     if (exportMeshesTo(path, &error)) {
-        statusBar()->showMessage("Exported: " + path, 3000);
+        statusBar()->showMessage(tr("Exported: ") + path, 3000);
     } else {
-        QMessageBox::warning(this, "Export Model",
-                             QString("Export failed:\n%1").arg(error));
+        QMessageBox::warning(this, tr("Export Model"),
+                             tr("Export failed:\n%1").arg(error));
     }
 }
 
@@ -5603,11 +5599,11 @@ void MainWindow::onSaveModel() {
          suffix == "gltf")) {
         QString error;
         if (exportMeshesTo(m_currentFilePath, &error)) {
-            statusBar()->showMessage("Saved: " + m_currentFilePath, 3000);
+            statusBar()->showMessage(tr("Saved: ") + m_currentFilePath, 3000);
             return;
         }
-        QMessageBox::warning(this, "Save Model",
-                             QString("Save failed:\n%1").arg(error));
+        QMessageBox::warning(this, tr("Save Model"),
+                             tr("Save failed:\n%1").arg(error));
         return;
     }
     onExportModel();
@@ -5644,7 +5640,7 @@ void MainWindow::onNewSurface(int type) {
     m_currentDoc = -1;
     m_tabs->setCurrentIndex(target);
     activateDocument(target);
-    statusBar()->showMessage("Created parametric surface: " + mesh.name, 3000);
+    statusBar()->showMessage(tr("Created parametric surface: ") + mesh.name, 3000);
     emit modelLoaded();
 }
 
@@ -5657,7 +5653,7 @@ bool MainWindow::exportModelTo(const QString& path) {
     if (exportMeshesTo(path, &error)) {
         return true;
     }
-    statusBar()->showMessage("Export failed: " + error, 4000);
+    statusBar()->showMessage(tr("Export failed: ") + error, 4000);
     return false;
 }
 
@@ -5702,7 +5698,7 @@ void MainWindow::setMeshColor(int index, const QVector3D& color) {
 }
 
 void MainWindow::onShowModelInfo() {
-    QMessageBox::information(this, "Model Information", m_rhiWidget->getModelStatistics());
+    QMessageBox::information(this, tr("Model Information"), m_rhiWidget->getModelStatistics());
 }
 
 void MainWindow::selectMesh(int index) {

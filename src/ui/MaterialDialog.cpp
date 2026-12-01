@@ -5,7 +5,7 @@ MaterialDialog::MaterialDialog(const Material& material, QWidget* parent)
     : QDialog(parent), m_material(material)
 {
     setupUI();
-    setWindowTitle("Material Settings");
+    setWindowTitle(tr("Material Settings"));
     setModal(true);
 }
 
@@ -21,7 +21,7 @@ void MaterialDialog::setupUI() {
     m_ambientLabel->setMinimumSize(50, 25);
     m_ambientLabel->setFrameStyle(QFrame::Box);
     
-    auto* ambientButton = new QPushButton("Ambient Color", this);
+    auto* ambientButton = new QPushButton(tr("Ambient Color"), this);
     connect(ambientButton, &QPushButton::clicked, this, &MaterialDialog::onAmbientColor);
     
     gridLayout->addWidget(ambientButton, 0, 0);
@@ -34,7 +34,7 @@ void MaterialDialog::setupUI() {
     m_diffuseLabel->setMinimumSize(50, 25);
     m_diffuseLabel->setFrameStyle(QFrame::Box);
     
-    auto* diffuseButton = new QPushButton("Diffuse Color", this);
+    auto* diffuseButton = new QPushButton(tr("Diffuse Color"), this);
     connect(diffuseButton, &QPushButton::clicked, this, &MaterialDialog::onDiffuseColor);
     
     gridLayout->addWidget(diffuseButton, 1, 0);
@@ -47,14 +47,14 @@ void MaterialDialog::setupUI() {
     m_specularLabel->setMinimumSize(50, 25);
     m_specularLabel->setFrameStyle(QFrame::Box);
     
-    auto* specularButton = new QPushButton("Specular Color", this);
+    auto* specularButton = new QPushButton(tr("Specular Color"), this);
     connect(specularButton, &QPushButton::clicked, this, &MaterialDialog::onSpecularColor);
     
     gridLayout->addWidget(specularButton, 2, 0);
     gridLayout->addWidget(m_specularLabel, 2, 1);
     
     // Shininess
-    auto* shininessLabel = new QLabel("Shininess:", this);
+    auto* shininessLabel = new QLabel(tr("Shininess:"), this);
     m_shininessSpin = new QDoubleSpinBox(this);
     m_shininessSpin->setRange(1.0, 128.0);
     m_shininessSpin->setValue(m_material.shininess);
@@ -63,7 +63,7 @@ void MaterialDialog::setupUI() {
     gridLayout->addWidget(m_shininessSpin, 3, 1);
     
     // Metallic（PBR）
-    auto* metallicLabel = new QLabel("Metallic:", this);
+    auto* metallicLabel = new QLabel(tr("Metallic:"), this);
     m_metallicSpin = new QDoubleSpinBox(this);
     m_metallicSpin->setRange(0.0, 1.0);
     m_metallicSpin->setSingleStep(0.05);
@@ -73,7 +73,7 @@ void MaterialDialog::setupUI() {
     gridLayout->addWidget(m_metallicSpin, 4, 1);
     
     // Roughness（PBR）
-    auto* roughnessLabel = new QLabel("Roughness:", this);
+    auto* roughnessLabel = new QLabel(tr("Roughness:"), this);
     m_roughnessSpin = new QDoubleSpinBox(this);
     m_roughnessSpin->setRange(0.0, 1.0);
     m_roughnessSpin->setSingleStep(0.05);
@@ -83,7 +83,7 @@ void MaterialDialog::setupUI() {
     gridLayout->addWidget(m_roughnessSpin, 5, 1);
 
     // Opacity（透明度）
-    auto* opacityLabel = new QLabel("Opacity:", this);
+    auto* opacityLabel = new QLabel(tr("Opacity:"), this);
     m_opacitySpin = new QDoubleSpinBox(this);
     m_opacitySpin->setRange(0.0, 1.0);
     m_opacitySpin->setSingleStep(0.05);
@@ -93,16 +93,17 @@ void MaterialDialog::setupUI() {
     gridLayout->addWidget(m_opacitySpin, 6, 1);
 
     // Alpha mode（不透明 / 遮罩 / 混合）
-    auto* alphaModeLabel = new QLabel("Alpha Mode:", this);
+    auto* alphaModeLabel = new QLabel(tr("Alpha Mode:"), this);
     m_alphaModeCombo = new QComboBox(this);
-    m_alphaModeCombo->addItems({"Opaque", "Mask (alpha test)", "Blend"});
+    m_alphaModeCombo->addItems({tr("Opaque"), tr("Mask (alpha test)"),
+                                tr("Blend")});
     m_alphaModeCombo->setCurrentIndex(qBound(0, m_material.alphaMode, 2));
 
     gridLayout->addWidget(alphaModeLabel, 7, 0);
     gridLayout->addWidget(m_alphaModeCombo, 7, 1);
 
     // Alpha cutoff（遮罩阈值）
-    auto* cutoffLabel = new QLabel("Alpha Cutoff:", this);
+    auto* cutoffLabel = new QLabel(tr("Alpha Cutoff:"), this);
     m_alphaCutoffSpin = new QDoubleSpinBox(this);
     m_alphaCutoffSpin->setRange(0.0, 1.0);
     m_alphaCutoffSpin->setSingleStep(0.05);
@@ -112,7 +113,7 @@ void MaterialDialog::setupUI() {
     gridLayout->addWidget(m_alphaCutoffSpin, 8, 1);
 
     // 法线贴图强度（仅 PBR + 法线贴图时生效）
-    auto* normalScaleLabel = new QLabel("Normal Scale:", this);
+    auto* normalScaleLabel = new QLabel(tr("Normal Scale:"), this);
     m_normalScaleSpin = new QDoubleSpinBox(this);
     m_normalScaleSpin->setRange(0.0, 4.0);
     m_normalScaleSpin->setSingleStep(0.1);
@@ -122,7 +123,7 @@ void MaterialDialog::setupUI() {
     gridLayout->addWidget(m_normalScaleSpin, 9, 1);
 
     // 法线贴图 Y 方向（DirectX 约定的贴图需勾选）
-    m_normalFlipYCheck = new QCheckBox("Flip Normal Y (DirectX)", this);
+    m_normalFlipYCheck = new QCheckBox(tr("Flip Normal Y (DirectX)"), this);
     m_normalFlipYCheck->setChecked(m_material.normalFlipY);
 
     gridLayout->addWidget(m_normalFlipYCheck, 10, 0, 1, 2);
@@ -131,8 +132,8 @@ void MaterialDialog::setupUI() {
     
     // Buttons
     auto* buttonLayout = new QHBoxLayout();
-    m_okButton = new QPushButton("OK", this);
-    m_cancelButton = new QPushButton("Cancel", this);
+    m_okButton = new QPushButton(tr("OK"), this);
+    m_cancelButton = new QPushButton(tr("Cancel"), this);
     
     buttonLayout->addWidget(m_okButton);
     buttonLayout->addWidget(m_cancelButton);

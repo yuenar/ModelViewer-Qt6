@@ -36,7 +36,7 @@ const char* kToolTemplate =
 ToolEditor::ToolEditor(const QString& toolDirectory, ScriptRunner runner,
                        QWidget* parent)
     : QDialog(parent), m_directory(toolDirectory), m_runner(std::move(runner)) {
-    setWindowTitle("Custom Tool Editor");
+    setWindowTitle(tr("Custom Tool Editor"));
     resize(900, 600);
 
     QDir().mkpath(m_directory);
@@ -47,12 +47,12 @@ ToolEditor::ToolEditor(const QString& toolDirectory, ScriptRunner runner,
     auto* leftPanel = new QWidget(splitter);
     auto* leftLayout = new QVBoxLayout(leftPanel);
     leftLayout->setContentsMargins(0, 0, 0, 0);
-    leftLayout->addWidget(new QLabel("Tools (*.js)", leftPanel));
+    leftLayout->addWidget(new QLabel(tr("Tools (*.js)"), leftPanel));
     m_list = new QListWidget(leftPanel);
     leftLayout->addWidget(m_list, 1);
     auto* listButtons = new QHBoxLayout();
-    auto* newButton = new QPushButton("New", leftPanel);
-    auto* reloadButton = new QPushButton("Reload", leftPanel);
+    auto* newButton = new QPushButton(tr("New"), leftPanel);
+    auto* reloadButton = new QPushButton(tr("Reload"), leftPanel);
     listButtons->addWidget(newButton);
     listButtons->addWidget(reloadButton);
     leftLayout->addLayout(listButtons);
@@ -66,15 +66,15 @@ ToolEditor::ToolEditor(const QString& toolDirectory, ScriptRunner runner,
     rightLayout->addWidget(m_editor, 1);
 
     auto* buttons = new QHBoxLayout();
-    auto* saveButton = new QPushButton("Save", rightPanel);
-    auto* runButton = new QPushButton("Save && Run", rightPanel);
-    auto* deleteButton = new QPushButton("Delete", rightPanel);
+    auto* saveButton = new QPushButton(tr("Save"), rightPanel);
+    auto* runButton = new QPushButton(tr("Save && Run"), rightPanel);
+    auto* deleteButton = new QPushButton(tr("Delete"), rightPanel);
     buttons->addWidget(saveButton);
     buttons->addWidget(runButton);
     buttons->addWidget(deleteButton);
     rightLayout->addLayout(buttons);
 
-    m_status = new QLabel("Ready", rightPanel);
+    m_status = new QLabel(tr("Ready"), rightPanel);
     rightLayout->addWidget(m_status);
 
     m_log = new QPlainTextEdit(rightPanel);
@@ -134,7 +134,7 @@ void ToolEditor::loadCurrent() {
     }
     m_currentPath = path;
     m_editor->setPlainText(QString::fromUtf8(file.readAll()));
-    setWindowTitle("Custom Tool Editor - " + item->text());
+    setWindowTitle(tr("Custom Tool Editor - ") + item->text());
 }
 
 void ToolEditor::newTool() {
@@ -151,7 +151,7 @@ void ToolEditor::newTool() {
     }
     const QString path = QDir(m_directory).filePath(name);
     if (QFileInfo::exists(path)) {
-        QMessageBox::warning(this, "New Tool", "Tool already exists.");
+        QMessageBox::warning(this, tr("New Tool"), tr("Tool already exists."));
         return;
     }
 
@@ -205,7 +205,7 @@ void ToolEditor::deleteCurrent() {
         return;
     }
     const QString name = QFileInfo(m_currentPath).fileName();
-    if (QMessageBox::question(this, "Delete Tool",
+    if (QMessageBox::question(this, tr("Delete Tool"),
                               QString("Delete %1?").arg(name)) !=
         QMessageBox::Yes) {
         return;

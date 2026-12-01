@@ -81,7 +81,7 @@ bool ShaderEditor::compileAndApply(RhiWidget* view, const QString& sourcePath,
 
 ShaderEditor::ShaderEditor(RhiWidget* view, QWidget* parent)
     : QDialog(parent), m_view(view) {
-    setWindowTitle("Shader Editor");
+    setWindowTitle(tr("Shader Editor"));
     resize(920, 620);
 
     auto* layout = new QVBoxLayout(this);
@@ -91,12 +91,12 @@ ShaderEditor::ShaderEditor(RhiWidget* view, QWidget* parent)
     auto* leftPanel = new QWidget(splitter);
     auto* leftLayout = new QVBoxLayout(leftPanel);
     leftLayout->setContentsMargins(0, 0, 0, 0);
-    leftLayout->addWidget(new QLabel("Shaders", leftPanel));
+    leftLayout->addWidget(new QLabel(tr("Shaders"), leftPanel));
     m_list = new QListWidget(leftPanel);
     leftLayout->addWidget(m_list, 1);
 
     auto* listButtons = new QHBoxLayout();
-    auto* reloadButton = new QPushButton("Reload List", leftPanel);
+    auto* reloadButton = new QPushButton(tr("Reload List"), leftPanel);
     listButtons->addWidget(reloadButton);
     leftLayout->addLayout(listButtons);
     splitter->addWidget(leftPanel);
@@ -113,15 +113,15 @@ ShaderEditor::ShaderEditor(RhiWidget* view, QWidget* parent)
     rightLayout->addWidget(m_editor, 3);
 
     auto* buttons = new QHBoxLayout();
-    auto* saveButton = new QPushButton("Save", rightPanel);
-    auto* compileButton = new QPushButton("Compile && Apply", rightPanel);
-    auto* restoreButton = new QPushButton("Restore Original", rightPanel);
+    auto* saveButton = new QPushButton(tr("Save"), rightPanel);
+    auto* compileButton = new QPushButton(tr("Compile && Apply"), rightPanel);
+    auto* restoreButton = new QPushButton(tr("Restore Original"), rightPanel);
     buttons->addWidget(saveButton);
     buttons->addWidget(compileButton);
     buttons->addWidget(restoreButton);
     rightLayout->addLayout(buttons);
 
-    m_status = new QLabel("Ready", rightPanel);
+    m_status = new QLabel(tr("Ready"), rightPanel);
     rightLayout->addWidget(m_status);
 
     m_log = new QPlainTextEdit(rightPanel);
@@ -189,7 +189,7 @@ void ShaderEditor::loadCurrent() {
 
     m_currentPath = path;
     m_editor->setPlainText(QString::fromUtf8(file.readAll()));
-    setWindowTitle("Shader Editor - " + item->text());
+    setWindowTitle(tr("Shader Editor - ") + item->text());
 }
 
 void ShaderEditor::saveCurrent() {
