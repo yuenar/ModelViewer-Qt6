@@ -103,6 +103,8 @@ class RhiWidget : public QRhiWidget {
   void setEnvironmentRotationDegrees(float degrees);
   float environmentRotationDegrees() const { return m_envRotationDeg; }
   void fitToView();
+  /// @brief 把相机适配到当前选中对象（对齐移动端“聚焦”）
+  void focusSelection();
   void applyViewPreset(int preset);
   /// @brief 绕目标点与 Y 轴旋转相机（转盘导出）
   void orbitCamera(float degrees);
@@ -113,6 +115,8 @@ class RhiWidget : public QRhiWidget {
   bool saveScreenshotEx(const QString& filePath, const QString& format = "png",
                         int quality = 95);
   bool saveScreenshotScaled(const QString& filePath, int width, int height);
+  /// @brief 抓取当前画面（含测量/标注叠加），供拼图等内存合成使用
+  QImage grabScreenshot();
   QString getModelStatistics() const;
 
   void setProjectionType(ProjectionType type);
@@ -120,6 +124,11 @@ class RhiWidget : public QRhiWidget {
   bool isOrthographic() const;
 
   void setNormalLength(float length);
+  /// @brief 贴图最大边长（0 = 不限制），下次加载模型时生效（A3）
+  void setTextureMaxSize(int maxSize);
+  int textureMaxSize() const { return m_textureMaxSize; }
+  /// @brief 最近一次加载的贴图统计（张数 / 估算显存 / 最大边长）
+  QString textureStatsText() const { return m_textureStatsText; }
   void setClippingPlane(const QVector4D& plane);
   QVector4D clippingPlane() const { return m_clipPlane; }
 
@@ -427,6 +436,8 @@ class RhiWidget : public QRhiWidget {
   QVector<RhiMesh*> m_meshes;
   BoundingBox m_sceneBbox;
   QString m_sourceLabel;
+  int m_textureMaxSize = 0;        ///< 贴图最大边长（0 不限制），加载时生效
+  QString m_textureStatsText;      ///< 最近一次加载的贴图统计
 
   // ── 场景层级与层级变换 ───────────────────────────────────
   QVector<SceneNode> m_sceneNodes;

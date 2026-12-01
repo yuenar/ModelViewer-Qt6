@@ -28,6 +28,30 @@
 
 namespace {
 
+/// @brief 按上限缩放网格自带的三张贴图，并累计统计信息（A3 大贴图裁剪）
+void limitMeshTextures(CpuMesh* mesh, int maxSize, int* textureCount,
+                       qint64* totalBytes, int* maxDimension) {
+  if (!mesh) {
+    return;
+  }
+  auto limit = [&](QImage& image) {
+    if (image.isNull()) {
+      return;
+    }
+    *maxDimension =
+        qMax(*maxDimension, qMax(image.width(), image.height()));
+    if (maxSize > 0 && (image.width() > maxSize || image.height() > maxSize)) {
+      image = image.scaled(maxSize, maxSize, Qt::KeepAspectRatio,
+                           Qt::SmoothTransformation);
+    }
+    ++*textureCount;
+    *totalBytes += qint64(image.width()) * image.height() * 4;
+  };
+  limit(mesh->diffuseTexture);
+  limit(mesh->normalTexture);
+  limit(mesh->metallicRoughnessTexture);
+}
+
 /// @brief 叠加在渲染控件上的 HUD 文字层（2D 文字渲染）
 class HudOverlay : public QWidget {
  public:
@@ -376,6 +400,9 @@ QString RhiWidget::diagnosticsReport() const {
     lines << "";
     lines << "Render statistics:";
     lines << renderStatsText();
+    if (!m_textureStatsText.isEmpty()) {
+      lines << m_textureStatsText;
+    }
     lines << "";
 
     float sum = 0.0f;
@@ -477,14 +504,37 @@ void RhiWidget::setCPUMeshes(const QVector<CpuMesh>& meshes, const QString& labe
     m_sourceLabel = label;
 
     int index = 0;
+    int textureCount = 0;
+    qint64 textureBytes = 0;
+    int maxTextureDim = 0;
     for (const CpuMesh& cpuMesh : meshes) {
-        auto* mesh = new RhiMesh(nullptr, cpuMesh);
+        // A3：大贴图在加载阶段按上限裁剪，避免单张纹理吃满显存
+        CpuMesh adjusted = cpuMesh;
+        limitMeshTextures(&adjusted, m_textureMaxSize, &textureCount,
+                          &textureBytes, &maxTextureDim);
+        auto* mesh = new RhiMesh(nullptr, adjusted);
         mesh->setName(cpuMesh.name.isEmpty()
                           ? QString("Mesh %1").arg(index)
                           : cpuMesh.name);
         ++index;
         m_meshes.append(mesh);
         m_sceneBbox.expand(cpuMesh.bbox);
+    }
+
+    if (textureCount > 0) {
+        const QString limitNote =
+            m_textureMaxSize > 0
+                ? QString(" / limit %1 px").arg(m_textureMaxSize)
+                : QString();
+        m_textureStatsText = QString("Textures: %1 / %2 MB / max %3 px%4")
+                                 .arg(textureCount)
+                                 .arg(double(textureBytes) / (1024.0 * 1024.0),
+                                      0, 'f', 1)
+                                 .arg(maxTextureDim)
+                                 .arg(limitNote);
+        qInfo().noquote() << "Texture summary:" << m_textureStatsText;
+    } else {
+        m_textureStatsText.clear();
     }
 
     // 每个网格初始局部位移为单位阵，层级变换由节点树提供
@@ -2196,6 +2246,23 @@ void RhiWidget::fitToView() {
     }
 }
 
+/// @brief 聚焦选中对象：按选中网格的包围盒适配相机（对齐移动端 E2）
+void RhiWidget::focusSelection() {
+    BoundingBox box;
+    for (int index : m_selectedMeshes) {
+        if (index >= 0 && index < m_meshes.size() && m_meshes[index] &&
+            m_meshes[index]->isVisible()) {
+            box.expand(m_meshes[index]->cpuMesh().bbox);
+        }
+    }
+    if (box.isEmpty()) {
+        return;
+    }
+    m_camera.fitToView(box);
+    recordViewState();
+    update();
+}
+
 void RhiWidget::applyViewPreset(int preset) {
     if (m_sceneBbox.isEmpty()) {
         return;
@@ -2235,6 +2302,11 @@ void RhiWidget::setNormalLength(float length) {
         m_renderer->setNormalLength(length);
     }
     update();
+}
+
+/// @brief 贴图尺寸上限（0 不限制）；仅影响后续加载的模型，不会回溯缩放已有贴图
+void RhiWidget::setTextureMaxSize(int maxSize) {
+    m_textureMaxSize = qMax(0, maxSize);
 }
 
 void RhiWidget::setClippingPlane(const QVector4D& plane) {
@@ -3062,8 +3134,13 @@ void RhiWidget::wheelEvent(QWheelEvent* e) {
     update();
 }
 
+/// @brief 抓取当前画面并合成测量/标注叠加层（不做文件写入）
+QImage RhiWidget::grabScreenshot() {
+    return composeOverlay(grabFramebuffer());
+}
+
 void RhiWidget::saveScreenshot(const QString& filePath) {
-    const QImage image = composeOverlay(grabFramebuffer());
+    const QImage image = grabScreenshot();
     if (image.isNull()) {
         qWarning() << "Failed to grab framebuffer";
         return;
@@ -3075,7 +3152,7 @@ void RhiWidget::saveScreenshot(const QString& filePath) {
 
 bool RhiWidget::saveScreenshotEx(const QString& filePath, const QString& format,
                                  int quality) {
-    const QImage image = composeOverlay(grabFramebuffer());
+    const QImage image = grabScreenshot();
     if (image.isNull()) {
         qWarning() << "Failed to grab framebuffer";
         return false;

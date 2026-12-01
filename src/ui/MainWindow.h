@@ -113,6 +113,8 @@ class MainWindow : public QMainWindow {
     bool gizmoLocal = false;
     /// @brief 语言：0 跟随系统 / 1 English / 2 简体中文（重启后生效）
     int language = 0;
+    /// @brief 贴图最大边长（0 不限制），下次加载模型时生效（A3）
+    int textureMaxSize = 0;
   };
   explicit MainWindow(QWidget* parent = nullptr);
   ~MainWindow() override;
@@ -126,6 +128,9 @@ class MainWindow : public QMainWindow {
   /// @brief 导出前/侧/顶/等轴测四张视图截图
   bool exportViewScreenshots(const QString& dir,
                              QString* errorMessage = nullptr);
+  /// @brief 导出四视图 2x2 拼图为单张 PNG（对齐移动端 E5）
+  bool exportViewCollage(const QString& path,
+                         QString* errorMessage = nullptr);
   /// @brief 导出当前视口的性能诊断报告
   bool saveDiagnosticsReport(const QString& path);
   /// @brief 导出诊断包（日志 + 环境快照 + 场景描述，压缩为 zip）

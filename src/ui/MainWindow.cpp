@@ -320,6 +320,13 @@ class PreferencesDialog : public QDialog {
     m_exposure->setSingleStep(0.05);
     m_exposure->setDecimals(2);
     renderForm->addRow(tr("Exposure"), m_exposure);
+    m_textureLimit = new QComboBox(renderGroup);
+    m_textureLimit->addItem(tr("Unlimited"), 0);
+    m_textureLimit->addItem("4096", 4096);
+    m_textureLimit->addItem("2048", 2048);
+    m_textureLimit->addItem("1024", 1024);
+    m_textureLimit->addItem("512", 512);
+    renderForm->addRow(tr("Texture size limit (next load)"), m_textureLimit);
     m_fxaa = new QCheckBox(tr("FXAA"), renderGroup);
     m_ao = new QCheckBox(tr("Depth AO"), renderGroup);
     m_bloom = new QCheckBox(tr("Bloom"), renderGroup);
@@ -415,6 +422,8 @@ class PreferencesDialog : public QDialog {
     m_displayStyle->setCurrentIndex(qBound(0, prefs.displayStyle, 3));
     const int msaaIndex = m_msaa->findData(prefs.msaa);
     m_msaa->setCurrentIndex(msaaIndex >= 0 ? msaaIndex : 0);
+    const int textureLimitIndex = m_textureLimit->findData(prefs.textureMaxSize);
+    m_textureLimit->setCurrentIndex(textureLimitIndex >= 0 ? textureLimitIndex : 0);
     m_exposure->setValue(double(prefs.exposure));
     m_fxaa->setChecked(prefs.fxaa);
     m_ao->setChecked(prefs.ao);
@@ -443,6 +452,7 @@ class PreferencesDialog : public QDialog {
     prefs.renderMode = m_renderMode->currentIndex();
     prefs.displayStyle = m_displayStyle->currentIndex();
     prefs.msaa = m_msaa->currentData().toInt();
+    prefs.textureMaxSize = m_textureLimit->currentData().toInt();
     prefs.exposure = float(m_exposure->value());
     prefs.fxaa = m_fxaa->isChecked();
     prefs.ao = m_ao->isChecked();
@@ -478,6 +488,7 @@ class PreferencesDialog : public QDialog {
   QComboBox* m_displayStyle = nullptr;
   QComboBox* m_msaa = nullptr;
   QDoubleSpinBox* m_exposure = nullptr;
+  QComboBox* m_textureLimit = nullptr;
   QCheckBox* m_fxaa = nullptr;
   QCheckBox* m_ao = nullptr;
   QCheckBox* m_bloom = nullptr;
@@ -1127,6 +1138,24 @@ void MainWindow::setupMenus() {
         }
     });
 
+    // 四视图 2x2 拼图（对齐移动端 E5）：输出单张 PNG
+    QAction* viewCollageAction =
+        fileMenu->addAction(tr("Export View &Collage..."));
+    connect(viewCollageAction, &QAction::triggered, this, [this]() {
+        const QString path = QFileDialog::getSaveFileName(
+            this, "Export View Collage", QString(), "PNG Image (*.png)");
+        if (path.isEmpty()) {
+            return;
+        }
+        QString error;
+        if (exportViewCollage(path, &error)) {
+            statusBar()->showMessage(
+                QString("View collage exported: %1").arg(path), 3000);
+        } else {
+            QMessageBox::warning(this, "Export View Collage", error);
+        }
+    });
+
     fileMenu->addSeparator();
     QAction* openProjectAction = fileMenu->addAction(tr("Open &Project..."));
     openProjectAction->setShortcut(QKeySequence("Ctrl+Shift+O"));
@@ -1204,6 +1233,20 @@ void MainWindow::setupMenus() {
     QAction* resetAction = viewMenu->addAction(tr("&Reset View"));
     resetAction->setShortcut(QKeySequence("Space"));
     connect(resetAction, &QAction::triggered, this, &MainWindow::onResetView);
+
+    QAction* focusSelectionAction =
+        viewMenu->addAction(tr("Focus &Selection"));
+    focusSelectionAction->setShortcut(QKeySequence("Shift+F"));
+    connect(focusSelectionAction, &QAction::triggered, this, [this]() {
+        if (!m_rhiWidget) {
+            return;
+        }
+        if (m_rhiWidget->selectedMeshCount() == 0) {
+            statusBar()->showMessage(tr("Select an object first"), 2000);
+            return;
+        }
+        m_rhiWidget->focusSelection();
+    });
 
     viewMenu->addSeparator();
 
@@ -1767,6 +1810,13 @@ void MainWindow::setupMenus() {
     QMenu* logMenu = toolsMenu->addMenu(tr("&Log Level"));
     auto* logGroup = new QActionGroup(this);
     logGroup->setExclusive(true);
+    // D5：日志级别持久化，重启后沿用上次选择（环境变量在 Log::install 时优先）
+    Log::Level savedLevel = Log::level();
+    if (Log::levelFromString(
+            QSettings().value("preferences/logLevel").toString(),
+            &savedLevel)) {
+      Log::setLevel(savedLevel);
+    }
     const struct {
       const char* name;
       Log::Level level;
@@ -1786,6 +1836,7 @@ void MainWindow::setupMenus() {
     connect(logGroup, &QActionGroup::triggered, this, [this](QAction* action) {
       const Log::Level level = Log::Level(action->data().toInt());
       Log::setLevel(level);
+      QSettings().setValue("preferences/logLevel", Log::levelName(level));
       qInfo().noquote() << "Log level changed to" << Log::levelName(level);
       statusBar()->showMessage(
           QString("Log level: %1").arg(Log::levelName(level)), 3000);
@@ -3286,6 +3337,8 @@ void MainWindow::loadGlobalPreferences() {
     m_prefs.gizmoLocal =
         settings.value("preferences/gizmoLocal", false).toBool();
     m_prefs.language = settings.value("preferences/language", 0).toInt();
+    m_prefs.textureMaxSize =
+        settings.value("preferences/textureMaxSize", 0).toInt();
 }
 
 MainWindow::GlobalPreferences MainWindow::currentPreferences() const {
@@ -3313,6 +3366,7 @@ MainWindow::GlobalPreferences MainWindow::currentPreferences() const {
     prefs.measureUnit = m_rhiWidget->measureUnit();
     prefs.gizmoMode = int(m_rhiWidget->gizmoMode());
     prefs.gizmoLocal = m_rhiWidget->isGizmoLocalSpace();
+    prefs.textureMaxSize = m_rhiWidget->textureMaxSize();
     return prefs;
 }
 
@@ -3380,6 +3434,7 @@ void MainWindow::saveGlobalPreferences() {
     settings.setValue("preferences/gizmoMode", m_prefs.gizmoMode);
     settings.setValue("preferences/gizmoLocal", m_prefs.gizmoLocal);
     settings.setValue("preferences/language", m_prefs.language);
+    settings.setValue("preferences/textureMaxSize", m_prefs.textureMaxSize);
     settings.sync();
 }
 
@@ -3390,6 +3445,7 @@ void MainWindow::applyGlobalPreferences(RhiWidget* view) {
     view->setRenderMode(m_prefs.renderMode);
     view->setDisplayStyle(m_prefs.displayStyle);
     view->setMsaaSampleCount(m_prefs.msaa);
+    view->setTextureMaxSize(m_prefs.textureMaxSize);
     view->setPostProcessing(m_prefs.fxaa, m_prefs.ao);
     view->setToneMapping(m_prefs.tonemap);
     view->setExposure(m_prefs.exposure);
@@ -5438,6 +5494,54 @@ bool MainWindow::exportViewScreenshots(const QString& dir,
         }
     }
     qInfo().noquote() << "View screenshots exported:" << dir;
+    return true;
+}
+
+/// @brief 导出四视图 2x2 拼图：前/左/顶/等轴测各抓一帧后内存合成单张 PNG
+/// 与 exportViewScreenshots 一致，导出后相机停留在最后一个预设
+bool MainWindow::exportViewCollage(const QString& path,
+                                   QString* errorMessage) {
+    if (!m_rhiWidget || path.isEmpty()) {
+        if (errorMessage) {
+            *errorMessage = "No active view.";
+        }
+        return false;
+    }
+
+    const int presets[] = {0, 2, 4, 6};
+    QVector<QImage> frames;
+    frames.reserve(4);
+    for (int preset : presets) {
+        m_rhiWidget->applyViewPreset(preset);
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        QThread::msleep(80);
+        const QImage frame = m_rhiWidget->grabScreenshot();
+        if (frame.isNull()) {
+            if (errorMessage) {
+                *errorMessage = "Failed to grab view screenshot.";
+            }
+            return false;
+        }
+        frames.append(frame);
+    }
+
+    const int width = frames.first().width();
+    const int height = frames.first().height();
+    QImage collage(width * 2, height * 2, QImage::Format_RGB32);
+    collage.fill(Qt::black);
+    QPainter painter(&collage);
+    for (int i = 0; i < frames.size(); ++i) {
+        painter.drawImage(QPoint((i % 2) * width, (i / 2) * height), frames[i]);
+    }
+    painter.end();
+
+    if (!collage.save(path, "png")) {
+        if (errorMessage) {
+            *errorMessage = "Failed to save " + path;
+        }
+        return false;
+    }
+    qInfo().noquote() << "View collage exported:" << path;
     return true;
 }
 
