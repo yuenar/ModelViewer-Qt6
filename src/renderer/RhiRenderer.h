@@ -120,7 +120,7 @@ struct alignas(16) PostUBOData {
   float aoEnabled;
   float exposure;
   float tonemapEnabled;  ///< 1 启用 ACES 色调映射 + 线性→sRGB 编码
-  float padding1;
+  float transparentEnabled;  ///< 1 输出透明背景（保留场景 alpha）
   float bloomEnabled;
   float bloomIntensity;
   float vignetteStrength;
@@ -355,6 +355,12 @@ class RhiRenderer {
   /// 整体会明显变亮，用 0.45 把中间调拉回开启前的观感，只保留高光滚降。
   void setExposure(float exposure) { m_exposure = qBound(0.05f, exposure, 8.0f); }
   float exposure() const { return m_exposure; }
+
+  /// @brief 透明背景：清屏 alpha=0 且跳过背景/天空盒，用于导出带 alpha 的 PNG
+  void setTransparentBackground(bool enabled) {
+    m_transparentBackground = enabled;
+  }
+  bool isTransparentBackground() const { return m_transparentBackground; }
 
   bool isFxaaEnabled() const { return m_fxaaEnabled; }
   bool isAoEnabled() const { return m_aoEnabled; }
@@ -676,6 +682,7 @@ class RhiRenderer {
   bool m_fxaaEnabled = false;
   bool m_aoEnabled = false;
   bool m_tonemapEnabled = false;   ///< ACES 色调映射 + sRGB 编码
+  bool m_transparentBackground = false;  ///< 透明背景（截图 PNG alpha）
   float m_exposure = 0.45f;        ///< 曝光倍率（经验默认值，见 setExposure 注释）
   bool m_sceneHdr = false;         ///< 场景中间目标是否为 RGBA16F
   float m_aoStrength = 0.6f;

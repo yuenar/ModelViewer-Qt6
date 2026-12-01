@@ -72,6 +72,8 @@ int main(int argc, char* argv[]) {
   QCommandLineOption colorOption("mesh-color",
                                  "Selected mesh diffuse color: r,g,b (0..1).", "rgb");
   QCommandLineOption screenshotOption("screenshot", "Save screenshot and exit.", "file");
+  QCommandLineOption transparentOption(
+      "transparent-bg", "Transparent background for --screenshot (PNG alpha).");
   QCommandLineOption exportOption("export", "Export model and exit.", "file");
   // D3：批量导出参数（转盘帧序列 / 四视图截图），与 --export 共用加载后的窗口
   QCommandLineOption turntableOption(
@@ -141,6 +143,7 @@ int main(int argc, char* argv[]) {
   parser.addOption(transformOption);
   parser.addOption(colorOption);
   parser.addOption(screenshotOption);
+  parser.addOption(transparentOption);
   parser.addOption(exportOption);
   parser.addOption(turntableOption);
   parser.addOption(framesOption);
@@ -414,7 +417,7 @@ int main(int argc, char* argv[]) {
   };
 
   auto captureAndQuit = [&window, &parser, &screenshotOption, &statsOption,
-                         &diagnosticsOption]() {
+                         &diagnosticsOption, &transparentOption]() {
     if (parser.isSet(statsOption)) {
       std::printf("RENDER_STATS: %s\n", window.renderStatsText().toUtf8().constData());
       std::fflush(stdout);
@@ -422,7 +425,8 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(diagnosticsOption)) {
       window.saveDiagnosticsReport(parser.value(diagnosticsOption));
     }
-    window.saveScreenshotTo(parser.value(screenshotOption));
+    window.saveScreenshotTo(parser.value(screenshotOption),
+                            parser.isSet(transparentOption));
     QTimer::singleShot(150, qApp, &QApplication::quit);
   };
 

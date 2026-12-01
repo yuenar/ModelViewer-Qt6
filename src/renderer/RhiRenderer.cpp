@@ -3075,6 +3075,7 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         postData.aoEnabled = m_aoEnabled ? 1.0f : 0.0f;
         postData.exposure = m_exposure;
         postData.tonemapEnabled = m_tonemapEnabled ? 1.0f : 0.0f;
+        postData.transparentEnabled = m_transparentBackground ? 1.0f : 0.0f;
         postData.bloomEnabled = m_bloomEnabled ? 1.0f : 0.0f;
         postData.bloomIntensity = m_bloomIntensity;
         postData.vignetteStrength =
@@ -3088,21 +3089,29 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         auto* postBatch = m_rhi->nextResourceUpdateBatch();
         postBatch->updateDynamicBuffer(m_postUBO, 0, sizeof(postData), &postData);
 
-        cb->beginPass(m_rt, QColor(0, 0, 0), QRhiDepthStencilClearValue(1.0f, 0),
+        const QColor postClear = m_transparentBackground
+                                     ? QColor(0, 0, 0, 0)
+                                     : QColor(0, 0, 0);
+        cb->beginPass(m_rt, postClear, QRhiDepthStencilClearValue(1.0f, 0),
                       postBatch);
         // 视口由 drawPost 在绑定管线后设置（Vulkan 需要借此同步 scissor）
         drawPost(cb);
         cb->endPass();
     };
 
-    cb->beginPass(sceneTarget, QColor(30, 30, 30),
+    const QColor sceneClear = m_transparentBackground
+                                  ? QColor(0, 0, 0, 0)
+                                  : QColor(30, 30, 30);
+    cb->beginPass(sceneTarget, sceneClear,
                   QRhiDepthStencilClearValue(1.0f, 0), updates);
     // 注意：这里不能先 setViewport——QRhi 的 Vulkan 后端只在已有当前管线时
     // 才会同步动态 scissor，否则整个 pass 的 draw 都会被裁掉。视口统一由
     // 第一个负责绘制的函数（drawBackground/drawSkybox）在绑定管线后设置。
 
     if (m_multiView) {
-        drawBackground(cb);
+        if (!m_transparentBackground) {
+            drawBackground(cb);
+        }
         drawMultiView(cb, meshes, width, height);
         cb->endPass();
         finishPost();
@@ -3110,8 +3119,10 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
     }
 
     if (m_renderMode == RenderMode::Skybox) {
-        drawSkybox(cb);
-    } else {
+        if (!m_transparentBackground) {
+            drawSkybox(cb);
+        }
+    } else if (!m_transparentBackground) {
         drawBackground(cb);
     }
 

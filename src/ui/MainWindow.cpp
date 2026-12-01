@@ -1205,6 +1205,26 @@ void MainWindow::setupMenus() {
         }
     });
 
+    // D3：透明背景截图（PNG alpha，跳过背景与天空盒）
+    QAction* transparentShotAction =
+        fileMenu->addAction(tr("Export &Transparent Screenshot..."));
+    connect(transparentShotAction, &QAction::triggered, this, [this]() {
+        const QString path = QFileDialog::getSaveFileName(
+            this, "Export Transparent Screenshot", QString(),
+            "PNG Image (*.png)");
+        if (path.isEmpty()) {
+            return;
+        }
+        if (saveScreenshotTo(path, true)) {
+            statusBar()->showMessage(
+                QString("Transparent screenshot exported: %1").arg(path),
+                3000);
+        } else {
+            QMessageBox::warning(this, "Export Transparent Screenshot",
+                                 "Failed to save screenshot.");
+        }
+    });
+
     fileMenu->addSeparator();
     QAction* openProjectAction = fileMenu->addAction(tr("Open &Project..."));
     openProjectAction->setShortcut(QKeySequence("Ctrl+Shift+O"));
@@ -5697,10 +5717,22 @@ void MainWindow::applyViewPreset(int preset) {
     m_rhiWidget->applyViewPreset(preset);
 }
 
-bool MainWindow::saveScreenshotTo(const QString& path) {
+bool MainWindow::saveScreenshotTo(const QString& path, bool transparent) {
+    if (!m_rhiWidget || path.isEmpty()) {
+        return false;
+    }
     const QString suffix = QFileInfo(path).suffix().toLower();
     const QString format = suffix.isEmpty() ? QString("png") : suffix;
-    return m_rhiWidget->saveScreenshotEx(path, format, 95);
+    // 透明背景只临时切换渲染器清屏/背景策略，抓帧后立即恢复
+    const bool previous = m_rhiWidget->isTransparentBackground();
+    if (transparent) {
+        m_rhiWidget->setTransparentBackground(true);
+    }
+    const bool ok = m_rhiWidget->saveScreenshotEx(path, format, 95);
+    if (transparent) {
+        m_rhiWidget->setTransparentBackground(previous);
+    }
+    return ok;
 }
 
 /// @brief 导出转盘序列：每帧绕 Y 轴旋转 360/frames 度并保存为 frame_NNN.png

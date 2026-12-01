@@ -258,6 +258,7 @@ void RhiWidget::initialize(QRhiCommandBuffer* cb) {
         m_renderer->setPostProcessing(m_fxaaEnabled, m_aoEnabled);
         m_renderer->setToneMapping(m_tonemapEnabled);
         m_renderer->setExposure(m_exposure);
+        m_renderer->setTransparentBackground(m_transparentBackground);
         for (auto it = m_shaderOverrides.constBegin();
              it != m_shaderOverrides.constEnd(); ++it) {
             m_renderer->setShaderOverride(it.key(), it.value());
@@ -2445,6 +2446,17 @@ void RhiWidget::setBackgroundColors(const QVector3D& topColor,
     m_bgBotColor = botColor;
     if (m_renderer) {
         m_renderer->setBackgroundColors(topColor, botColor);
+    }
+    update();
+}
+
+void RhiWidget::setTransparentBackground(bool enabled) {
+    if (m_transparentBackground == enabled) {
+        return;
+    }
+    m_transparentBackground = enabled;
+    if (m_renderer) {
+        m_renderer->setTransparentBackground(enabled);
     }
     update();
 }

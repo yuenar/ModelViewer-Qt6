@@ -91,6 +91,9 @@ class RhiWidget : public QRhiWidget {
   void setBackgroundColors(const QVector3D& topColor, const QVector3D& botColor);
   QVector3D backgroundTopColor() const { return m_bgTopColor; }
   QVector3D backgroundBottomColor() const { return m_bgBotColor; }
+  /// @brief 透明背景：清屏 alpha=0 并跳过背景/天空盒（导出带 alpha 的 PNG）
+  void setTransparentBackground(bool enabled);
+  bool isTransparentBackground() const { return m_transparentBackground; }
 
   // ── 环境贴图（HDRI）─────────────────────────────────────
   /// @brief 加载等距柱状环境贴图（.hdr / .exr / LDR 图片）
@@ -453,6 +456,7 @@ class RhiWidget : public QRhiWidget {
   QString m_sourceLabel;
   int m_textureMaxSize = 0;        ///< 贴图最大边长（0 不限制），加载时生效
   QString m_textureStatsText;      ///< 最近一次加载的贴图统计
+  bool m_transparentBackground = false;  ///< 透明背景导出（截图 PNG alpha）
 
   // ── 场景层级与层级变换 ───────────────────────────────────
   QVector<SceneNode> m_sceneNodes;

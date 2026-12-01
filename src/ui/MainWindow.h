@@ -123,7 +123,7 @@ class MainWindow : public QMainWindow {
 
   void openModel(const QString& path);
   void setRenderMode(int mode);
-  bool saveScreenshotTo(const QString& path);
+  bool saveScreenshotTo(const QString& path, bool transparent = false);
   /// @brief 导出转盘序列（frames 张 PNG，绕 Y 轴均匀旋转）
   bool exportTurntable(const QString& dir, int frames,
                        QString* errorMessage = nullptr);

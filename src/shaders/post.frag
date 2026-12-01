@@ -15,7 +15,7 @@ layout(std140, binding = 0) uniform PostUBO {
     float aoEnabled;
     float exposure;
     float tonemapEnabled;  // > 0.5: ACES 色调映射 + sRGB 编码
-    float padding1;
+    float transparentEnabled;  // > 0.5: 保留场景 alpha（透明背景导出）
     float bloomEnabled;
     float bloomIntensity;
     float vignetteStrength;
@@ -167,5 +167,9 @@ void main() {
         color = pow(color, vec3(1.0 / 2.2));
     }
 
-    outColor = vec4(color, 1.0);
+    float alpha = 1.0;
+    if (transparentEnabled > 0.5) {
+        alpha = texture(sceneColor, uv).a;
+    }
+    outColor = vec4(color, alpha);
 }
