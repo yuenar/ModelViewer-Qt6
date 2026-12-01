@@ -863,9 +863,13 @@ int MainWindow::createDocument(const QString& label) {
             return;
         }
         m_gizmoTargetNode = view->gizmoNode();
+        m_gizmoGroupBefore.clear();
         if (m_gizmoTargetNode >= 0) {
             m_gizmoOldParams =
                 decomposeParams(view->sceneNodeTransform(m_gizmoTargetNode));
+        } else if (view->selectedMeshCount() > 1) {
+            // 多选 gizmo：记录拖拽前的局部状态，结束后生成一条统一撤销记录
+            m_gizmoGroupBefore = captureMeshStates(view->selectedMeshes());
         } else {
             const int mesh = view->selectedMesh();
             m_gizmoOldParams =
@@ -875,6 +879,19 @@ int MainWindow::createDocument(const QString& label) {
     });
     connect(view, &RhiWidget::gizmoDragFinished, this, [this, view]() {
         if (view != m_rhiWidget) {
+            return;
+        }
+        // 多选 gizmo：一条命令覆盖全部选中对象
+        if (!m_gizmoGroupBefore.isEmpty()) {
+            pushMeshStateCommand(
+                m_gizmoGroupBefore,
+                QString("Transform %1 Object(s)")
+                    .arg(m_gizmoGroupBefore.size()));
+            m_gizmoGroupBefore.clear();
+            m_gizmoTargetNode = -1;
+            rebuildMeshParamsFromWidget();
+            refreshObjectList();
+            updateTransformUi();
             return;
         }
         if (m_gizmoTargetNode >= 0) {

@@ -408,6 +408,13 @@ class RhiWidget : public QRhiWidget {
   void beginGizmoDrag(int axis, const QPoint& pos, bool localSpace);
   void updateGizmoDrag(const QPoint& pos, Qt::KeyboardModifiers modifiers);
   void endGizmoDrag();
+  /// @brief 多选网格组 gizmo（无节点选中且至少 2 个可见网格）
+  bool gizmoGroupActive() const;
+  /// @brief 多选拖拽时直接写回世界矩阵（不逐次发 meshesChanged）
+  void setMeshWorldTransformSilent(int index, const QMatrix4x4& transform);
+  /// @brief 手柄遮挡缓存：按相机/枢轴/模式签名惰性重算
+  void updateGizmoOcclusion(bool local) const;
+  quint64 gizmoOcclusionSignature(bool local) const;
 
   // ── 测量/标注内部 ────────────────────────────────────────
   bool pickWorldPoint(const QPoint& pos, QVector3D* point) const;
@@ -481,6 +488,13 @@ class RhiWidget : public QRhiWidget {
   float m_gizmoStartAngle = 0.0f;
   float m_gizmoValue = 0.0f;
   QString m_gizmoHint;
+
+  // ── 多选 gizmo 与遮挡缓存 ────────────────────────────────
+  QVector<int> m_gizmoMeshGroup;          ///< 多选 gizmo 作用的网格
+  QVector<QMatrix4x4> m_gizmoGroupStart;  ///< 各自拖拽起始世界矩阵
+  mutable bool m_gizmoAxisOccluded[3] = {false, false, false};
+  mutable bool m_gizmoOcclusionValid = false;
+  mutable quint64 m_gizmoOcclusionSignature = 0;
 
   // ── 测量/标注状态 ────────────────────────────────────────
   int m_measureMode = 0;

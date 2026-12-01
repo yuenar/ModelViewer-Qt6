@@ -671,6 +671,26 @@ bool RhiWidget::setMeshWorldTransform(int index, const QMatrix4x4& transform) {
     return true;
 }
 
+/// @brief 多选 gizmo 拖拽用：写回世界矩阵但不逐次发出 meshesChanged
+void RhiWidget::setMeshWorldTransformSilent(int index,
+                                            const QMatrix4x4& transform) {
+    if (index < 0 || index >= m_meshes.size() || !m_meshes[index]) {
+        return;
+    }
+    const int node = (index < m_meshNode.size()) ? m_meshNode[index] : -1;
+    bool invertible = false;
+    const QMatrix4x4 parentWorld = accumulateNodeTransform(node);
+    const QMatrix4x4 local = parentWorld.inverted(&invertible) * transform;
+    if (!invertible) {
+        return;
+    }
+    if (m_meshLocalTransforms.size() != m_meshes.size()) {
+        m_meshLocalTransforms.resize(m_meshes.size(), QMatrix4x4());
+    }
+    m_meshLocalTransforms[index] = local;
+    applyMeshEffectiveTransform(index);
+}
+
 void RhiWidget::showAllMeshes(bool visible) {
     for (RhiMesh* mesh : m_meshes) {
         if (mesh) {
@@ -1149,6 +1169,21 @@ int RhiWidget::gizmoTargetMesh() const {
     return index;
 }
 
+/// @brief 多选时 gizmo 作用于整个选中集合（无树节点选中）
+bool RhiWidget::gizmoGroupActive() const {
+    if (gizmoTargetNode() >= 0 || m_selectedMeshes.size() < 2) {
+        return false;
+    }
+    for (int index : m_selectedMeshes) {
+        if (index >= 0 && index < m_meshes.size() && m_meshes[index] &&
+            m_meshes[index]->isVisible() &&
+            !m_meshes[index]->cpuMesh().bbox.isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool RhiWidget::gizmoActive() const {
     if (m_toolMode != ToolMode::Select || !m_renderer ||
         m_measureMode != 0) {
@@ -1165,7 +1200,7 @@ bool RhiWidget::gizmoActive() const {
         }
         return false;
     }
-    return gizmoTargetMesh() >= 0;
+    return gizmoTargetMesh() >= 0 || gizmoGroupActive();
 }
 
 QVector3D RhiWidget::gizmoPivot() const {
@@ -1173,6 +1208,13 @@ QVector3D RhiWidget::gizmoPivot() const {
     const int node = gizmoTargetNode();
     if (node >= 0) {
         for (int index : sceneNodeMeshes(node)) {
+            if (index >= 0 && index < m_meshes.size() && m_meshes[index] &&
+                m_meshes[index]->isVisible()) {
+                box.expand(m_meshes[index]->cpuMesh().bbox);
+            }
+        }
+    } else if (gizmoGroupActive()) {
+        for (int index : m_selectedMeshes) {
             if (index >= 0 && index < m_meshes.size() && m_meshes[index] &&
                 m_meshes[index]->isVisible()) {
                 box.expand(m_meshes[index]->cpuMesh().bbox);
@@ -1382,7 +1424,11 @@ int RhiWidget::gizmoHitTest(const QPoint& pos) const {
 void RhiWidget::beginGizmoDrag(int axis, const QPoint& pos, bool localSpace) {
     m_gizmoDragging = true;
     m_gizmoDragAxis = axis;
-    m_gizmoDragLocal = m_gizmoLocalSpace || localSpace;
+    m_gizmoMeshGroup.clear();
+    m_gizmoGroupStart.clear();
+    const bool group = gizmoGroupActive();
+    // 多选组统一使用世界轴，避免各对象父空间不同导致的歧义
+    m_gizmoDragLocal = group ? false : (m_gizmoLocalSpace || localSpace);
     m_gizmoStartPos = pos;
     m_gizmoPivotStart = gizmoPivot();
     m_gizmoAxisStart = gizmoAxisDirection(axis, m_gizmoDragLocal);
@@ -1390,6 +1436,17 @@ void RhiWidget::beginGizmoDrag(int axis, const QPoint& pos, bool localSpace) {
     m_gizmoParentStart = gizmoParentTransform();
     m_gizmoValue = 0.0f;
     m_gizmoHint.clear();
+    m_gizmoOcclusionValid = false;
+
+    if (group) {
+        for (int index : m_selectedMeshes) {
+            if (index >= 0 && index < m_meshes.size() && m_meshes[index] &&
+                m_meshes[index]->isVisible()) {
+                m_gizmoMeshGroup.append(index);
+                m_gizmoGroupStart.append(meshWorldTransform(index));
+            }
+        }
+    }
 
     bool baseOk = false;
     const QPoint base = projectToScreen(m_gizmoPivotStart, &baseOk);
@@ -1440,6 +1497,73 @@ void RhiWidget::updateGizmoDrag(const QPoint& pos,
     const QPointF mouseDelta = QPointF(pos - m_gizmoStartPos);
     const float pixels =
         float(mouseDelta.x() * axisScreen.x() + mouseDelta.y() * axisScreen.y());
+
+    // 多选组：在世界空间构造增量矩阵，统一作用到每个选中对象的世界变换
+    if (!m_gizmoMeshGroup.isEmpty()) {
+        QMatrix4x4 delta;
+        if (m_gizmoMode == GizmoMode::Translate) {
+            float amount = pixels / m_gizmoPixelsPerUnit;
+            if (snap) {
+                amount = std::round(amount / 0.1f) * 0.1f;
+            }
+            delta.translate(axisWorld * amount);
+            m_gizmoValue = amount;
+            m_gizmoHint =
+                QString("%1: %2").arg(axisName).arg(amount, 0, 'f', 3);
+        } else if (m_gizmoMode == GizmoMode::Rotate) {
+            if (!baseOk) {
+                return;
+            }
+            const float angle = float(std::atan2(double(pos.y() - pivotScreen.y()),
+                                                 double(pos.x() - pivotScreen.x())));
+            float deltaAngle = angle - m_gizmoStartAngle;
+            const QVector3D view = m_camera.position() - m_gizmoPivotStart;
+            if (QVector3D::dotProduct(axisWorld, view) < 0.0f) {
+                deltaAngle = -deltaAngle;
+            }
+            float degrees = qRadiansToDegrees(deltaAngle);
+            if (snap) {
+                degrees = std::round(degrees / 15.0f) * 15.0f;
+            }
+            delta.translate(m_gizmoPivotStart);
+            delta.rotate(degrees, axisWorld);
+            delta.translate(-m_gizmoPivotStart);
+            m_gizmoValue = degrees;
+            m_gizmoHint =
+                QString("%1: %2°").arg(axisName).arg(degrees, 0, 'f', 1);
+        } else {
+            float factor = qMax(0.01f, 1.0f + pixels / 120.0f);
+            if (snap) {
+                factor = qMax(0.1f, std::round(factor * 10.0f) / 10.0f);
+            }
+            const QVector3D axis = axisWorld.normalized();
+            QMatrix4x4 scaleMatrix;
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    const float identity = (r == c) ? 1.0f : 0.0f;
+                    scaleMatrix(r, c) =
+                        identity + (factor - 1.0f) * axis[r] * axis[c];
+                }
+            }
+            delta.translate(m_gizmoPivotStart);
+            delta = delta * scaleMatrix;
+            delta.translate(-m_gizmoPivotStart);
+            m_gizmoValue = factor;
+            m_gizmoHint =
+                QString("Scale %1: %2").arg(axisName).arg(factor, 0, 'f', 2);
+        }
+
+        for (int i = 0; i < m_gizmoMeshGroup.size(); ++i) {
+            setMeshWorldTransformSilent(m_gizmoMeshGroup[i],
+                                        delta * m_gizmoGroupStart[i]);
+        }
+        rebuildSceneBounds();
+        if (m_gizmoOverlay) {
+            m_gizmoOverlay->update();
+        }
+        update();
+        return;
+    }
 
     QMatrix4x4 local = m_gizmoStartTransform;
     if (m_gizmoMode == GizmoMode::Translate) {
@@ -1520,6 +1644,83 @@ void RhiWidget::endGizmoDrag() {
     update();
 }
 
+/// @brief 手柄遮挡签名：相机、枢轴、手柄长度、模式与坐标空间共同决定
+quint64 RhiWidget::gizmoOcclusionSignature(bool local) const {
+    quint64 hash = 1469598103934665603ull;
+    auto mix = [&hash](float value) {
+        hash ^= quint64(qHash(qRound(value * 1000.0f)));
+        hash *= 1099511628211ull;
+    };
+    const QMatrix4x4 view = m_camera.viewMatrix();
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            mix(view(r, c));
+        }
+    }
+    const QVector3D pivot = gizmoPivot();
+    mix(pivot.x());
+    mix(pivot.y());
+    mix(pivot.z());
+    mix(gizmoWorldLength());
+    mix(float(int(m_gizmoMode)));
+    mix(local ? 1.0f : 0.0f);
+    return hash;
+}
+
+/// @brief 用 CPU 射线判断手柄采样点是否被几何遮挡（结果按签名缓存）
+void RhiWidget::updateGizmoOcclusion(bool local) const {
+    const quint64 signature = gizmoOcclusionSignature(local);
+    if (m_gizmoOcclusionValid && signature == m_gizmoOcclusionSignature) {
+        return;
+    }
+    m_gizmoOcclusionSignature = signature;
+    m_gizmoOcclusionValid = true;
+
+    const QVector3D pivot = gizmoPivot();
+    const float worldLen = gizmoWorldLength();
+    const QVector3D cameraPos = m_camera.position();
+    for (int axis = 0; axis < 3; ++axis) {
+        const QVector3D direction = gizmoAxisDirection(axis, local);
+        QVector<QVector3D> samples;
+        if (m_gizmoMode == GizmoMode::Rotate) {
+            const QVector3D up = qAbs(direction.y()) < 0.9f
+                                     ? QVector3D(0, 1, 0)
+                                     : QVector3D(1, 0, 0);
+            const QVector3D u =
+                QVector3D::crossProduct(direction, up).normalized();
+            const QVector3D v =
+                QVector3D::crossProduct(direction, u).normalized();
+            const float radius = worldLen * 0.8f;
+            samples << pivot + u * radius << pivot + v * radius
+                    << pivot - u * radius << pivot - v * radius;
+        } else {
+            samples << pivot + direction * (worldLen * 0.55f)
+                    << pivot + direction * (worldLen * 0.95f);
+        }
+
+        int tested = 0;
+        int occludedCount = 0;
+        for (const QVector3D& sample : samples) {
+            bool ok = false;
+            const QPoint screen = projectToScreen(sample, &ok);
+            if (!ok) {
+                continue;
+            }
+            ++tested;
+            QVector3D hit;
+            if (!pickWorldPoint(screen, &hit)) {
+                continue;
+            }
+            const float hitDistance = (hit - cameraPos).length();
+            const float sampleDistance = (sample - cameraPos).length();
+            if (hitDistance + worldLen * 0.02f < sampleDistance) {
+                ++occludedCount;
+            }
+        }
+        m_gizmoAxisOccluded[axis] = tested > 0 && occludedCount * 2 >= tested;
+    }
+}
+
 void RhiWidget::paintGizmo(QPainter& painter) const {
     if (!gizmoActive()) {
         return;
@@ -1531,7 +1732,11 @@ void RhiWidget::paintGizmo(QPainter& painter) const {
         return;
     }
     const float worldLen = gizmoWorldLength();
-    const bool local = m_gizmoDragging ? m_gizmoDragLocal : m_gizmoLocalSpace;
+    const bool local =
+        gizmoGroupActive()
+            ? false
+            : (m_gizmoDragging ? m_gizmoDragLocal : m_gizmoLocalSpace);
+    updateGizmoOcclusion(local);
 
     for (int axis = 0; axis < 3; ++axis) {
         const QVector3D direction = gizmoAxisDirection(axis, local);
@@ -1541,8 +1746,17 @@ void RhiWidget::paintGizmo(QPainter& painter) const {
         const bool active = m_gizmoDragging
                                 ? (axis == m_gizmoDragAxis)
                                 : (axis == m_gizmoHoverAxis);
-        QPen pen(active ? QColor(255, 255, 255) : color);
+        // 被几何遮挡的手柄降透明度并改为虚线，保留可点选性
+        const bool occluded = m_gizmoAxisOccluded[axis];
+        QColor axisColor = active ? QColor(255, 255, 255) : color;
+        if (occluded) {
+            axisColor.setAlpha(110);
+        }
+        QPen pen(axisColor);
         pen.setWidthF(active ? 3.5 : 2.2);
+        if (occluded) {
+            pen.setStyle(Qt::DashLine);
+        }
         painter.setPen(pen);
         painter.setBrush(Qt::NoBrush);
 
@@ -1592,11 +1806,11 @@ void RhiWidget::paintGizmo(QPainter& painter) const {
                 head << QPointF(end)
                      << QPointF(end) - unit * 10.0 + normal * 4.5
                      << QPointF(end) - unit * 10.0 - normal * 4.5;
-                painter.setBrush(active ? QColor(255, 255, 255) : color);
+                painter.setBrush(axisColor);
                 painter.drawPolygon(head);
             }
         } else {
-            painter.setBrush(active ? QColor(255, 255, 255) : color);
+            painter.setBrush(axisColor);
             painter.drawRect(QRectF(end.x() - 4.5, end.y() - 4.5, 9.0, 9.0));
         }
     }

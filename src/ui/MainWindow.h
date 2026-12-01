@@ -359,6 +359,7 @@ class MainWindow : public QMainWindow {
   int m_selectedNode = -1;                        ///< 当前树选中的单一节点
   int m_gizmoTargetNode = -1;                    ///< 本次 gizmo 拖拽的目标节点
   MeshParams m_gizmoOldParams;                   ///< gizmo 拖拽起始参数
+  QVector<MeshEditState> m_gizmoGroupBefore;      ///< 多选 gizmo 拖拽前的对象状态
   QString m_paramsSource;
   bool m_updatingObjectUi = false;
 
