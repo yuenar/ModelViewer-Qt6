@@ -59,9 +59,12 @@ ApplicationWindow {
                 anchors.fill: rhiView
                 onGestureBegin: (x, y) => ViewerBridge.beginRotateGesture(x, y)
                 onRotated: (x, y, vw, vh) => ViewerBridge.rotateAt(x, y, vw, vh)
+                onRotationDelta: (dx, dy, vw, vh) =>
+                                     ViewerBridge.rotateBy(dx, dy, vw, vh)
                 onPanned: (dx, dy) => ViewerBridge.panGesture(dx, dy)
                 onZoomed: (delta) => ViewerBridge.zoomGesture(delta)
-                onDoubleTapped: ViewerBridge.fitView()
+                onRolled: (degrees) => ViewerBridge.rollCamera(degrees)
+                onDoubleTapped: ViewerBridge.resetView()
                 onLongPressed: (x, y, vw, vh) =>
                                    ViewerBridge.pickObject(x, y, vw, vh)
             }

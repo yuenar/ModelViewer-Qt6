@@ -175,6 +175,9 @@ class Camera {
   /// @brief 绕目标点与 Y 轴旋转指定角度（用于转盘导出）
   void orbitDegrees(float degrees);
 
+  /// @brief 绕视线轴滚转（双指旋转）
+  void rollDegrees(float degrees);
+
   /// @brief 自动调整视角以包含整个包围盒
   /// 
   /// 计算合适的摄像机位置和参数，使指定的包围盒完全可见。

@@ -115,6 +115,10 @@ class MobileViewerBridge : public QObject {
   void beginRotateGesture(qreal x, qreal y);
   /// @brief 单指拖动：绝对坐标 + 视口尺寸（对应 Camera::rotate）
   void rotateAt(qreal x, qreal y, qreal viewportW, qreal viewportH);
+  /// @brief 相对旋转增量（惯性滑动用）
+  void rotateBy(qreal dx, qreal dy, qreal viewportW, qreal viewportH);
+  /// @brief 绕视线轴滚转（双指旋转）
+  void rollCamera(qreal degrees);
   /// @brief 双指拖动平移（对应 Camera::pan）
   void panGesture(qreal dx, qreal dy);
   /// @brief 双指捏合缩放，正数放大（对应 Camera::zoom）

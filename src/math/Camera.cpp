@@ -105,6 +105,16 @@ void Camera::orbitDegrees(float degrees) {
     m_eye = m_pivot + delta.rotatedVector(m_eye - m_pivot);
 }
 
+void Camera::rollDegrees(float degrees) {
+    const QVector3D forward = (m_pivot - m_eye).normalized();
+    if (forward.lengthSquared() < 1e-8f) {
+        return;
+    }
+    const QQuaternion delta =
+        QQuaternion::fromAxisAndAngle(forward, degrees);
+    m_up = delta.rotatedVector(m_up).normalized();
+}
+
 void Camera::fitToView(const BoundingBox& bbox) {
     if (bbox.isEmpty()) {
         return;

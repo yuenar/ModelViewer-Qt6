@@ -415,6 +415,21 @@ void MobileViewerBridge::rotateAt(qreal x, qreal y, qreal viewportW,
   requestFrame();
 }
 
+void MobileViewerBridge::rotateBy(qreal dx, qreal dy, qreal viewportW,
+                                  qreal viewportH) {
+  if (viewportW <= 0 || viewportH <= 0) {
+    return;
+  }
+  m_camera.rotate(QPoint(0, 0), QPoint(int(dx), int(dy)),
+                  QSize(int(viewportW), int(viewportH)));
+  requestFrame();
+}
+
+void MobileViewerBridge::rollCamera(qreal degrees) {
+  m_camera.rollDegrees(float(degrees));
+  requestFrame();
+}
+
 void MobileViewerBridge::panGesture(qreal dx, qreal dy) {
   m_camera.pan(QPoint(int(dx), int(dy)));
   requestFrame();
