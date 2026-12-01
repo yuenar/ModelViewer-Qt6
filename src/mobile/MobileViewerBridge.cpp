@@ -66,6 +66,42 @@ QString resolveScreenshotPath() {
   return QString();
 }
 
+/// @brief 贴图按最长边限制缩放（不放大）
+QImage downscaleTexture(const QImage& image, int maxDimension) {
+  if (image.isNull() || maxDimension <= 0) {
+    return image;
+  }
+  if (image.width() <= maxDimension && image.height() <= maxDimension) {
+    return image;
+  }
+  return image.scaled(maxDimension, maxDimension, Qt::KeepAspectRatio,
+                      Qt::SmoothTransformation);
+}
+
+/// @brief 估算按 maxDimension 缩放后的贴图字节数（RGBA8）
+qint64 projectedTextureBytes(const QVector<CpuMesh>& meshes, int maxDimension) {
+  qint64 bytes = 0;
+  auto addImage = [&bytes, maxDimension](const QImage& image) {
+    if (image.isNull()) {
+      return;
+    }
+    qint64 w = image.width();
+    qint64 h = image.height();
+    if (w > maxDimension || h > maxDimension) {
+      const qreal scale = qreal(maxDimension) / qMax(w, h);
+      w = qMax<qint64>(1, qint64(w * scale));
+      h = qMax<qint64>(1, qint64(h * scale));
+    }
+    bytes += w * h * 4;
+  };
+  for (const CpuMesh& mesh : meshes) {
+    addImage(mesh.diffuseTexture);
+    addImage(mesh.normalTexture);
+    addImage(mesh.metallicRoughnessTexture);
+  }
+  return bytes;
+}
+
 /// @brief 导出文件路径：优先公共 Documents，失败回退应用私有目录
 QString resolveExportPath(const QString& prefix, const QString& suffix) {
   const QString stamp =
@@ -171,6 +207,8 @@ void MobileViewerBridge::loadSettings() {
   m_material.opacity = float(settings.value("mobile/opacity", 1.0).toDouble());
   m_light.intensity =
       float(settings.value("mobile/lightIntensity", 1.0).toDouble());
+  m_textureQuality =
+      qBound(0, settings.value("mobile/textureQuality", 1).toInt(), 2);
   const bool ortho = settings.value("mobile/orthographic", false).toBool();
   if (ortho) {
     m_camera.setProjectionType(ProjectionType::Orthographic);
@@ -217,6 +255,7 @@ void MobileViewerBridge::saveSettingsNow() {
   settings.setValue("mobile/roughness", double(m_material.roughness));
   settings.setValue("mobile/opacity", double(m_material.opacity));
   settings.setValue("mobile/lightIntensity", double(m_light.intensity));
+  settings.setValue("mobile/textureQuality", m_textureQuality);
   settings.setValue("mobile/orthographic", orthographic());
   settings.sync();
 }
@@ -301,6 +340,44 @@ void MobileViewerBridge::setMeshesInternal(QVector<CpuMesh> meshes,
   m_animationClips = animations;
   resetAnimationDeltas();
   emit animationChanged();
+
+  // ── 贴图预算：按质量上限与 96MB 预算逐级缩小最长边 ──────────
+  int maxDimension = m_textureQuality == 0 ? 2048
+                     : (m_textureQuality == 1 ? 1024 : 512);
+  constexpr qint64 kTextureBudget = 96LL * 1024 * 1024;
+  while (maxDimension > 256 &&
+         projectedTextureBytes(meshes, maxDimension) > kTextureBudget) {
+    maxDimension /= 2;
+  }
+  int textureCount = 0;
+  for (CpuMesh& mesh : meshes) {
+    auto shrink = [maxDimension, &textureCount](QImage& image) {
+      if (image.isNull()) {
+        return;
+      }
+      ++textureCount;
+      image = downscaleTexture(image, maxDimension);
+    };
+    shrink(mesh.diffuseTexture);
+    shrink(mesh.normalTexture);
+    shrink(mesh.metallicRoughnessTexture);
+  }
+  qint64 textureBytes = 0;
+  for (const CpuMesh& mesh : meshes) {
+    for (const QImage* image : {&mesh.diffuseTexture, &mesh.normalTexture,
+                                &mesh.metallicRoughnessTexture}) {
+      if (!image->isNull()) {
+        textureBytes += qint64(image->width()) * image->height() * 4;
+      }
+    }
+  }
+  m_textureBudgetText =
+      QStringLiteral("%1 张 / %2 MB / 最长边 %3px")
+          .arg(textureCount)
+          .arg(double(textureBytes) / (1024.0 * 1024.0), 0, 'f', 1)
+          .arg(maxDimension);
+  emit textureBudgetChanged();
+  qInfo().noquote() << "Mobile texture budget:" << m_textureBudgetText;
 
   m_sceneBbox = BoundingBox();
   m_selectedMesh = -1;
@@ -746,6 +823,18 @@ void MobileViewerBridge::setOpacity(qreal opacity) {
   requestFrame();
 }
 
+void MobileViewerBridge::setTextureQuality(int quality) {
+  quality = qBound(0, quality, 2);
+  if (quality == m_textureQuality) {
+    return;
+  }
+  m_textureQuality = quality;
+  scheduleSaveSettings();
+  emit settingsChanged();
+  qInfo() << "Mobile texture quality set to" << quality
+          << "(applies on next model load)";
+}
+
 void MobileViewerBridge::setLightIntensity(qreal intensity) {
   m_light.intensity = qBound(0.0f, float(intensity), 4.0f);
   scheduleSaveSettings();
@@ -1029,6 +1118,7 @@ bool MobileViewerBridge::saveDiagnosticsReport() {
   lines << "";
   lines << QString("Model: %1").arg(m_modelLabel);
   lines << QString("Meshes: %1").arg(m_meshes.size());
+  lines << QString("Textures: %1").arg(m_textureBudgetText);
   lines << statsText();
   lines << "";
   lines << QString(

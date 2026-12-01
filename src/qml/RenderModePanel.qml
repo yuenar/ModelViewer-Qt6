@@ -148,6 +148,33 @@ Drawer {
             Label {
                 Layout.topMargin: 16
                 Layout.leftMargin: 16
+                text: qsTr("贴图质量（下次加载生效）")
+                font.pixelSize: 12
+                font.bold: true
+                color: "#9aa0b0"
+            }
+
+            ComboBox {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                model: [qsTr("高 (2048)"), qsTr("中 (1024)"), qsTr("低 (512)")]
+                currentIndex: ViewerBridge.textureQuality
+                onActivated: ViewerBridge.setTextureQuality(index)
+            }
+
+            Label {
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                text: qsTr("贴图内存: ") + ViewerBridge.textureBudgetText
+                font.pixelSize: 11
+                color: "#9aa0b0"
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                Layout.topMargin: 16
+                Layout.leftMargin: 16
                 text: qsTr("材质与光照")
                 font.pixelSize: 12
                 font.bold: true

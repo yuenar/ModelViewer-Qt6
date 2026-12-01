@@ -57,6 +57,9 @@ class MobileViewerBridge : public QObject {
   Q_PROPERTY(int animationCount READ animationCount NOTIFY animationChanged)
   Q_PROPERTY(int meshCount READ meshCount NOTIFY meshesChanged)
   Q_PROPERTY(int selectedMesh READ selectedMesh NOTIFY selectionUpdated)
+  Q_PROPERTY(int textureQuality READ textureQuality NOTIFY settingsChanged)
+  Q_PROPERTY(QString textureBudgetText READ textureBudgetText NOTIFY
+                 textureBudgetChanged)
   Q_PROPERTY(QVector3D selectedTranslation READ selectedTranslation NOTIFY
                  selectedTranslationChanged)
 
@@ -166,6 +169,9 @@ class MobileViewerBridge : public QObject {
   Q_INVOKABLE void resetSelectedTransform();
   Q_INVOKABLE void focusSelected();
 
+  /// @brief 贴图质量：0 高（2048）/ 1 中（1024）/ 2 低（512），下次加载生效
+  void setTextureQuality(int quality);
+
   // 动画（节点关键帧）
   int animationCount() const { return m_animationClips.size(); }
   QString animationName(int index) const;
@@ -200,6 +206,7 @@ class MobileViewerBridge : public QObject {
   void selectionChanged(int index);
   void selectionUpdated();
   void selectedTranslationChanged();
+  void textureBudgetChanged();
   void settingsChanged();
   void screenshotSaved(const QString& path);
   void screenshotFailed(const QString& message);
@@ -228,6 +235,8 @@ class MobileViewerBridge : public QObject {
   QVector3D backgroundTopColor() const { return m_bgTopColor; }
   QVector3D backgroundBottomColor() const { return m_bgBotColor; }
   QVector3D selectedTranslation() const;
+  int textureQuality() const { return m_textureQuality; }
+  QString textureBudgetText() const { return m_textureBudgetText; }
   bool orthographic() const {
     return m_camera.projectionType() == ProjectionType::Orthographic;
   }
@@ -315,6 +324,8 @@ class MobileViewerBridge : public QObject {
   bool m_vignette = false;
   bool m_outline = false;
   QTimer* m_settingsTimer = nullptr;
+  int m_textureQuality = 1;  ///< 0 高 / 1 中 / 2 低
+  QString m_textureBudgetText;  ///< 本次加载的贴图内存摘要
 
   // ── 状态标志 ──────────────────────────────────────────────────
   bool m_loading = false;
