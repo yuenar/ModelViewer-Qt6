@@ -304,6 +304,7 @@ void MobileViewerBridge::setMeshesInternal(QVector<CpuMesh> meshes,
 
   m_sceneBbox = BoundingBox();
   m_selectedMesh = -1;
+  m_meshTransforms.clear();
 
   int index = 0;
   for (const CpuMesh& cpuMesh : meshes) {
@@ -313,6 +314,7 @@ void MobileViewerBridge::setMeshesInternal(QVector<CpuMesh> meshes,
                       : cpuMesh.name);
     ++index;
     m_meshes.append(mesh);
+    m_meshTransforms.append(QMatrix4x4());
     m_sceneBbox.expand(cpuMesh.bbox);
     if (!cpuMesh.diffuseTexture.isNull() && m_pendingDiffuse.isNull()) {
       m_pendingDiffuse = cpuMesh.diffuseTexture;
@@ -497,13 +499,103 @@ void MobileViewerBridge::pickObject(qreal x, qreal y, qreal viewportW,
 }
 
 void MobileViewerBridge::selectMesh(int index) {
+  if (index < 0 || index >= m_meshes.size()) {
+    index = -1;
+  }
   if (index == m_selectedMesh) {
     return;
   }
   m_selectedMesh = index;
   emit selectionChanged(index);
   emit selectionUpdated();
+  emit selectedTranslationChanged();
   requestFrame();
+}
+
+bool MobileViewerBridge::meshVisible(int index) const {
+  return index >= 0 && index < m_meshes.size() && m_meshes[index] &&
+         m_meshes[index]->isVisible();
+}
+
+void MobileViewerBridge::setMeshVisible(int index, bool visible) {
+  if (index < 0 || index >= m_meshes.size() || !m_meshes[index]) {
+    return;
+  }
+  m_meshes[index]->setVisible(visible);
+  rebuildSceneBoundingBox();
+  requestFrame();
+}
+
+QVector3D MobileViewerBridge::meshTranslation(int index) const {
+  if (index < 0 || index >= m_meshTransforms.size()) {
+    return QVector3D();
+  }
+  const float* data = m_meshTransforms[index].constData();
+  return QVector3D(data[12], data[13], data[14]);
+}
+
+QVector3D MobileViewerBridge::selectedTranslation() const {
+  return meshTranslation(m_selectedMesh);
+}
+
+void MobileViewerBridge::setMeshTranslation(int index, qreal x, qreal y,
+                                            qreal z) {
+  if (index < 0 || index >= m_meshes.size() || !m_meshes[index] ||
+      index >= m_meshTransforms.size()) {
+    return;
+  }
+  QMatrix4x4 transform;
+  transform.translate(float(x), float(y), float(z));
+  m_meshTransforms[index] = transform;
+  m_meshes[index]->setTransform(transform);
+  rebuildSceneBoundingBox();
+  if (index == m_selectedMesh) {
+    emit selectedTranslationChanged();
+  }
+  requestFrame();
+}
+
+void MobileViewerBridge::nudgeSelected(qreal dx, qreal dy, qreal dz) {
+  if (m_selectedMesh < 0 || m_selectedMesh >= m_meshTransforms.size()) {
+    return;
+  }
+  const QVector3D current = meshTranslation(m_selectedMesh);
+  setMeshTranslation(m_selectedMesh, current.x() + dx, current.y() + dy,
+                     current.z() + dz);
+}
+
+void MobileViewerBridge::resetSelectedTransform() {
+  if (m_selectedMesh < 0 || m_selectedMesh >= m_meshes.size() ||
+      !m_meshes[m_selectedMesh]) {
+    return;
+  }
+  m_meshTransforms[m_selectedMesh] = QMatrix4x4();
+  m_meshes[m_selectedMesh]->resetTransform();
+  rebuildSceneBoundingBox();
+  emit selectedTranslationChanged();
+  requestFrame();
+}
+
+void MobileViewerBridge::focusSelected() {
+  if (m_selectedMesh < 0 || m_selectedMesh >= m_meshes.size() ||
+      !m_meshes[m_selectedMesh]) {
+    return;
+  }
+  const BoundingBox bbox = m_meshes[m_selectedMesh]->cpuMesh().bbox;
+  if (bbox.isEmpty()) {
+    return;
+  }
+  m_camera.fitToView(bbox);
+  requestFrame();
+}
+
+void MobileViewerBridge::rebuildSceneBoundingBox() {
+  m_sceneBbox = BoundingBox();
+  for (const RhiMesh* mesh : m_meshes) {
+    if (mesh && mesh->isVisible()) {
+      m_sceneBbox.expand(mesh->cpuMesh().bbox);
+    }
+  }
 }
 
 // ── 显示选项 ───────────────────────────────────────────────────────

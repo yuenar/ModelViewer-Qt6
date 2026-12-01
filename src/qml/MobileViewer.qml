@@ -295,19 +295,22 @@ ApplicationWindow {
         }
     }
 
-    // ── 场景对象列表（点选后高亮对应网格）─────────────────────────
+    // ── 场景对象列表（可见性 + 选中对象的平移微调）─────────────────
     Drawer {
         id: sceneDrawer
         edge: Qt.RightEdge
         width: Math.min(root.width * 0.78, 320)
 
-        Column {
+        Item {
             anchors.fill: parent
             anchors.topMargin: SafeArea.margins.top
             anchors.bottomMargin: SafeArea.margins.bottom
 
             Label {
-                width: parent.width
+                id: sceneHeader
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
                 height: 52
                 leftPadding: 16
                 text: qsTr("场景对象")
@@ -317,14 +320,19 @@ ApplicationWindow {
             }
 
             Rectangle {
-                width: parent.width
+                id: sceneDivider
+                anchors.top: sceneHeader.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
                 height: 1
                 color: "#33ffffff"
             }
 
             ListView {
-                width: parent.width
-                height: parent.height - 53
+                anchors.top: sceneDivider.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: transformPanel.top
                 clip: true
                 model: {
                     ViewerBridge.meshCount
@@ -337,9 +345,94 @@ ApplicationWindow {
                     width: ListView.view.width
                     text: modelData
                     highlighted: index === ViewerBridge.selectedMesh
-                    onClicked: {
-                        ViewerBridge.selectMesh(index)
-                        sceneDrawer.close()
+                    onClicked: ViewerBridge.selectMesh(index)
+
+                    Switch {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: ViewerBridge.meshVisible(index)
+                        onToggled: ViewerBridge.setMeshVisible(index, checked)
+                    }
+                }
+            }
+
+            Rectangle {
+                id: transformPanel
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: ViewerBridge.selectedMesh >= 0 ? 218 : 0
+                visible: height > 0
+                color: "#15151d"
+
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 2
+
+                    Label {
+                        text: qsTr("平移 X")
+                        font.pixelSize: 11
+                        color: "#9aa0b0"
+                    }
+                    Slider {
+                        id: translateX
+                        width: parent.width
+                        from: -10
+                        to: 10
+                        value: ViewerBridge.selectedTranslation.x
+                        onMoved: ViewerBridge.setMeshTranslation(
+                                     ViewerBridge.selectedMesh, value,
+                                     translateY.value, translateZ.value)
+                    }
+
+                    Label {
+                        text: qsTr("平移 Y")
+                        font.pixelSize: 11
+                        color: "#9aa0b0"
+                    }
+                    Slider {
+                        id: translateY
+                        width: parent.width
+                        from: -10
+                        to: 10
+                        value: ViewerBridge.selectedTranslation.y
+                        onMoved: ViewerBridge.setMeshTranslation(
+                                     ViewerBridge.selectedMesh, translateX.value,
+                                     value, translateZ.value)
+                    }
+
+                    Label {
+                        text: qsTr("平移 Z")
+                        font.pixelSize: 11
+                        color: "#9aa0b0"
+                    }
+                    Slider {
+                        id: translateZ
+                        width: parent.width
+                        from: -10
+                        to: 10
+                        value: ViewerBridge.selectedTranslation.z
+                        onMoved: ViewerBridge.setMeshTranslation(
+                                     ViewerBridge.selectedMesh, translateX.value,
+                                     translateY.value, value)
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: 8
+
+                        Button {
+                            Layout.fillWidth: true
+                            text: qsTr("聚焦")
+                            onClicked: ViewerBridge.focusSelected()
+                        }
+                        Button {
+                            Layout.fillWidth: true
+                            text: qsTr("重置变换")
+                            onClicked: ViewerBridge.resetSelectedTransform()
+                        }
                     }
                 }
             }

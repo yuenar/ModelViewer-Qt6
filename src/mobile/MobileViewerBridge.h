@@ -57,6 +57,8 @@ class MobileViewerBridge : public QObject {
   Q_PROPERTY(int animationCount READ animationCount NOTIFY animationChanged)
   Q_PROPERTY(int meshCount READ meshCount NOTIFY meshesChanged)
   Q_PROPERTY(int selectedMesh READ selectedMesh NOTIFY selectionUpdated)
+  Q_PROPERTY(QVector3D selectedTranslation READ selectedTranslation NOTIFY
+                 selectedTranslationChanged)
 
   // 移动端设置面板绑定（持久化到 QSettings）
   Q_PROPERTY(bool axisVisible READ axisVisible NOTIFY settingsChanged)
@@ -152,6 +154,13 @@ class MobileViewerBridge : public QObject {
   // 对象
   QStringList meshNames() const;
   void selectMesh(int index);
+  Q_INVOKABLE bool meshVisible(int index) const;
+  Q_INVOKABLE void setMeshVisible(int index, bool visible);
+  Q_INVOKABLE QVector3D meshTranslation(int index) const;
+  Q_INVOKABLE void setMeshTranslation(int index, qreal x, qreal y, qreal z);
+  Q_INVOKABLE void nudgeSelected(qreal dx, qreal dy, qreal dz);
+  Q_INVOKABLE void resetSelectedTransform();
+  Q_INVOKABLE void focusSelected();
 
   // 动画（节点关键帧）
   int animationCount() const { return m_animationClips.size(); }
@@ -186,6 +195,7 @@ class MobileViewerBridge : public QObject {
   void renderModeChanged(int mode);
   void selectionChanged(int index);
   void selectionUpdated();
+  void selectedTranslationChanged();
   void settingsChanged();
   void screenshotSaved(const QString& path);
   void screenshotFailed(const QString& message);
@@ -213,6 +223,7 @@ class MobileViewerBridge : public QObject {
   QVector4D clipPlane() const { return m_clipPlane; }
   QVector3D backgroundTopColor() const { return m_bgTopColor; }
   QVector3D backgroundBottomColor() const { return m_bgBotColor; }
+  QVector3D selectedTranslation() const;
   bool orthographic() const {
     return m_camera.projectionType() == ProjectionType::Orthographic;
   }
@@ -258,6 +269,7 @@ class MobileViewerBridge : public QObject {
   void resetAnimationDeltas();
   void stopAnimationInternal();
   void setRenderPaused(bool paused);
+  void rebuildSceneBoundingBox();
   void loadSettings();
   void scheduleSaveSettings();
   void saveSettingsNow();
@@ -271,6 +283,7 @@ class MobileViewerBridge : public QObject {
   Light m_light;
   Material m_material;
   QVector<RhiMesh*> m_meshes;
+  QVector<QMatrix4x4> m_meshTransforms;  ///< 与 m_meshes 平行的用户平移
   QVector<RhiMesh*> m_retired;  ///< 待渲染线程释放 GPU 资源后删除
   BoundingBox m_sceneBbox;
   QString m_modelLabel;
