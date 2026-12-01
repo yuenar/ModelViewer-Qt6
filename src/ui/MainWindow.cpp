@@ -551,6 +551,17 @@ class NodeTransformCommand : public QUndoCommand {
   MainWindow::MeshParams m_new;
 };
 
+/// @brief 由平移/旋转/缩放参数构建局部变换矩阵（批量变换共用）
+QMatrix4x4 matrixFromParams(const MainWindow::MeshParams& params) {
+  QMatrix4x4 transform;
+  transform.translate(params.translate);
+  transform.rotate(params.rotate.x(), 1, 0, 0);
+  transform.rotate(params.rotate.y(), 0, 1, 0);
+  transform.rotate(params.rotate.z(), 0, 0, 1);
+  transform.scale(params.scale);
+  return transform;
+}
+
 bool sameMaterial(const Material& a, const Material& b) {
   return a.ambient == b.ambient && a.diffuse == b.diffuse &&
          a.specular == b.specular && a.shininess == b.shininess &&
@@ -2593,6 +2604,10 @@ void MainWindow::onTransformChanged() {
     if (row < 0 || row >= m_meshParams.size()) {
         return;
     }
+    // 记录编辑前状态（首个对象的已提交参数作为批量增量的基准）
+    if (m_committedParams.size() != m_meshParams.size()) {
+        m_committedParams = m_meshParams;
+    }
 
     MeshParams& params = m_meshParams[row];
     for (int i = 0; i < 3; ++i) {
@@ -2601,15 +2616,46 @@ void MainWindow::onTransformChanged() {
         params.scale[i] = float(m_scaleSpin[i]->value());
     }
 
-    QMatrix4x4 transform;
-    transform.translate(params.translate);
-    transform.rotate(params.rotate.x(), 1, 0, 0);
-    transform.rotate(params.rotate.y(), 0, 1, 0);
-    transform.rotate(params.rotate.z(), 0, 0, 1);
-    transform.scale(params.scale);
+    // C2 批量变换：以首个对象的增量为基准，同时应用到全部选中对象
+    const QVector<int> selection = m_rhiWidget->selectedMeshes();
+    if (selection.size() > 1) {
+        const MeshParams base = m_committedParams[row];
+        const QVector3D deltaTranslate = params.translate - base.translate;
+        const QVector3D deltaRotate = params.rotate - base.rotate;
+        QVector3D scaleRatio(1.0f, 1.0f, 1.0f);
+        for (int i = 0; i < 3; ++i) {
+            if (qAbs(base.scale[i]) > 1e-6f) {
+                scaleRatio[i] = params.scale[i] / base.scale[i];
+            }
+        }
+
+        m_updatingObjectUi = true;
+        for (int index : selection) {
+            if (index < 0 || index >= m_meshParams.size()) {
+                continue;
+            }
+            MeshParams target;
+            if (index == row) {
+                target = params;
+            } else {
+                target = m_committedParams[index];
+                target.translate += deltaTranslate;
+                target.rotate += deltaRotate;
+                target.scale = QVector3D(
+                    target.scale.x() * scaleRatio.x(),
+                    target.scale.y() * scaleRatio.y(),
+                    target.scale.z() * scaleRatio.z());
+            }
+            m_meshParams[index] = target;
+            m_rhiWidget->setMeshTransform(index, matrixFromParams(target));
+        }
+        m_updatingObjectUi = false;
+        updateTransformUi();
+        return;
+    }
 
     m_updatingObjectUi = true;
-    m_rhiWidget->setMeshTransform(row, transform);
+    m_rhiWidget->setMeshTransform(row, matrixFromParams(params));
     m_updatingObjectUi = false;
     updateTransformUi();
 }
@@ -2633,6 +2679,36 @@ void MainWindow::onTransformCommitted() {
         m_nodeCommittedParams[m_selectedNode] = newParams;
         m_undoStack->push(
             new NodeTransformCommand(this, m_selectedNode, oldParams, newParams));
+        return;
+    }
+
+    // C2 批量变换：一次编辑只产生一条撤销记录（覆盖全部选中对象）
+    const QVector<int> selection = m_rhiWidget->selectedMeshes();
+    if (selection.size() > 1) {
+        if (m_committedParams.size() != m_meshParams.size()) {
+            return;
+        }
+        QVector<MeshEditState> before;
+        before.reserve(selection.size());
+        for (int index : selection) {
+            if (index < 0 || index >= m_meshParams.size()) {
+                continue;
+            }
+            MeshEditState state;
+            state.index = index;
+            state.name = m_rhiWidget->meshName(index);
+            state.visible = m_rhiWidget->isMeshVisible(index);
+            state.transform = matrixFromParams(m_committedParams[index]);
+            state.material = m_rhiWidget->meshMaterial(index);
+            before.append(state);
+        }
+        pushMeshStateCommand(
+            before, QString("Transform %1 Object(s)").arg(selection.size()));
+        for (int index : selection) {
+            if (index >= 0 && index < m_committedParams.size()) {
+                m_committedParams[index] = m_meshParams[index];
+            }
+        }
         return;
     }
 
