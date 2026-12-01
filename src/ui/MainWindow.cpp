@@ -240,17 +240,25 @@ class DiagnosticsPanel : public QWidget {
     const QVector<RhiWidget::FrameSample>& samples = m_source->frameSamples();
     float sum = 0.0f;
     float maximum = 0.0f;
+    float shadowSum = 0.0f;
+    float sceneSum = 0.0f;
+    float postSum = 0.0f;
     for (const RhiWidget::FrameSample& sample : samples) {
       sum += sample.totalMs;
       maximum = qMax(maximum, sample.totalMs);
+      shadowSum += sample.shadowMs;
+      sceneSum += sample.sceneMs;
+      postSum += sample.postMs;
     }
     const float average = samples.isEmpty() ? 0.0f : sum / samples.size();
+    const float sampleCount = samples.isEmpty() ? 1.0f : float(samples.size());
     const QString backend = m_source->graphicsInfo().section('\n', 0, 0);
 
     m_summary->setText(
         QString("Frame: %1 ms (update %2 / record %3)\n"
                 "Average: %4 ms   Max: %5 ms   FPS: %6   Samples: %7\n"
-                "%8\n%9")
+                "Passes (avg CPU): shadow %8 / scene %9 / post %10 ms\n"
+                "%11\n%12")
             .arg(double(m_source->lastFrameMs()), 0, 'f', 2)
             .arg(double(m_source->lastUpdateMs()), 0, 'f', 2)
             .arg(double(m_source->lastRecordMs()), 0, 'f', 2)
@@ -258,6 +266,9 @@ class DiagnosticsPanel : public QWidget {
             .arg(double(maximum), 0, 'f', 2)
             .arg(double(m_source->fps()), 0, 'f', 1)
             .arg(samples.size())
+            .arg(double(shadowSum / sampleCount), 0, 'f', 2)
+            .arg(double(sceneSum / sampleCount), 0, 'f', 2)
+            .arg(double(postSum / sampleCount), 0, 'f', 2)
             .arg(backend)
             .arg(m_source->renderStatsText()));
     m_graph->setSamples(samples);

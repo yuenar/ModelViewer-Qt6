@@ -325,6 +325,9 @@ void RhiWidget::render(QRhiCommandBuffer* cb) {
     sample.totalMs = m_lastFrameMs;
     sample.updateMs = updateMs;
     sample.recordMs = recordMs;
+    sample.shadowMs = m_renderer->shadowPassMs();
+    sample.sceneMs = m_renderer->scenePassMs();
+    sample.postMs = m_renderer->postPassMs();
     m_frameSamples.append(sample);
     while (m_frameSamples.size() > 120) {
         m_frameSamples.removeFirst();
@@ -408,29 +411,46 @@ QString RhiWidget::diagnosticsReport() const {
 
     float sum = 0.0f;
     float maximum = 0.0f;
+    float shadowSum = 0.0f;
+    float sceneSum = 0.0f;
+    float postSum = 0.0f;
     int spikes = 0;
     for (const FrameSample& sample : m_frameSamples) {
         sum += sample.totalMs;
         maximum = qMax(maximum, sample.totalMs);
+        shadowSum += sample.shadowMs;
+        sceneSum += sample.sceneMs;
+        postSum += sample.postMs;
         if (sample.totalMs > 33.3f) {
             ++spikes;
         }
     }
     const float average =
         m_frameSamples.isEmpty() ? 0.0f : sum / m_frameSamples.size();
+    const float sampleCount = m_frameSamples.isEmpty()
+                                  ? 1.0f
+                                  : float(m_frameSamples.size());
     lines << QString("Frames: %1  Average: %2 ms  Max: %3 ms  Spikes(>33ms): %4")
                  .arg(m_frameSamples.size())
                  .arg(double(average), 0, 'f', 2)
                  .arg(double(maximum), 0, 'f', 2)
                  .arg(spikes);
-    lines << "index,total_ms,update_ms,record_ms";
+    lines << QString(
+                 "Passes (avg CPU): shadow %1 ms  scene %2 ms  post %3 ms")
+                 .arg(double(shadowSum / sampleCount), 0, 'f', 3)
+                 .arg(double(sceneSum / sampleCount), 0, 'f', 3)
+                 .arg(double(postSum / sampleCount), 0, 'f', 3);
+    lines << "index,total_ms,update_ms,record_ms,shadow_ms,scene_ms,post_ms";
     for (int i = 0; i < m_frameSamples.size(); ++i) {
         const FrameSample& sample = m_frameSamples[i];
-        lines << QString("%1,%2,%3,%4")
+        lines << QString("%1,%2,%3,%4,%5,%6,%7")
                      .arg(i)
                      .arg(double(sample.totalMs), 0, 'f', 3)
                      .arg(double(sample.updateMs), 0, 'f', 3)
-                     .arg(double(sample.recordMs), 0, 'f', 3);
+                     .arg(double(sample.recordMs), 0, 'f', 3)
+                     .arg(double(sample.shadowMs), 0, 'f', 3)
+                     .arg(double(sample.sceneMs), 0, 'f', 3)
+                     .arg(double(sample.postMs), 0, 'f', 3);
     }
     lines << "";
     lines << QString("Events (last %1)").arg(m_diagnosticEvents.size());

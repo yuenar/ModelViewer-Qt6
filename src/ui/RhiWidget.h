@@ -213,6 +213,9 @@ class RhiWidget : public QRhiWidget {
     float totalMs = 0.0f;   ///< 与上一帧的间隔
     float updateMs = 0.0f;  ///< 本帧场景/相机更新耗时
     float recordMs = 0.0f;  ///< 渲染命令记录耗时
+    float shadowMs = 0.0f;  ///< 阴影 pass 录制耗时
+    float sceneMs = 0.0f;   ///< 主场景 pass 录制耗时
+    float postMs = 0.0f;    ///< 后处理 pass 录制耗时
   };
   struct DiagnosticEvent {
     qint64 timeMs = 0;  ///< 自控件创建以来的毫秒

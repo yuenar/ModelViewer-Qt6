@@ -364,6 +364,10 @@ class RhiRenderer {
 
   bool isFxaaEnabled() const { return m_fxaaEnabled; }
   bool isAoEnabled() const { return m_aoEnabled; }
+  /// @brief 各 pass 最近一帧的 CPU 命令录制耗时（毫秒）
+  float shadowPassMs() const { return m_shadowPassMs; }
+  float scenePassMs() const { return m_scenePassMs; }
+  float postPassMs() const { return m_postPassMs; }
   bool isPostEnabled() const {
     return m_fxaaEnabled || m_aoEnabled || m_tonemapEnabled ||
            m_bloomEnabled || m_vignetteEnabled || m_outlineEnabled;
@@ -683,6 +687,9 @@ class RhiRenderer {
   bool m_aoEnabled = false;
   bool m_tonemapEnabled = false;   ///< ACES 色调映射 + sRGB 编码
   bool m_transparentBackground = false;  ///< 透明背景（截图 PNG alpha）
+  float m_shadowPassMs = 0.0f;     ///< 阴影 pass CPU 录制耗时
+  float m_scenePassMs = 0.0f;      ///< 主场景 pass CPU 录制耗时
+  float m_postPassMs = 0.0f;       ///< 后处理 pass CPU 录制耗时
   float m_exposure = 0.45f;        ///< 曝光倍率（经验默认值，见 setExposure 注释）
   bool m_sceneHdr = false;         ///< 场景中间目标是否为 RGBA16F
   float m_aoStrength = 0.6f;

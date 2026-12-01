@@ -3,6 +3,7 @@
 
 #include <QColor>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFont>
 #include <QHash>
@@ -2672,6 +2673,12 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         return;
     }
 
+    // D1：分别在阴影 / 主场景 / 后处理 pass 前后采样 CPU 录制耗时
+    m_shadowPassMs = 0.0f;
+    m_scenePassMs = 0.0f;
+    m_postPassMs = 0.0f;
+    QElapsedTimer passClock;
+
     if (m_pipelineRebuildRequested) {
         destroyPipelines();
         buildAllPipelines();
@@ -2879,8 +2886,10 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
             shadowBias(2, 3) = 0.5f;
         }
 
+        passClock.start();
         renderShadowPass(cb, meshes, lightSpace0, shadowBias, lightSpace1,
                          shadowBias);
+        m_shadowPassMs = float(passClock.nsecsElapsed()) / 1.0e6f;
     }
 
     // ── 材质/背景/法线/裁剪/选择 UBO ────────────────────────
@@ -3102,6 +3111,7 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
     const QColor sceneClear = m_transparentBackground
                                   ? QColor(0, 0, 0, 0)
                                   : QColor(30, 30, 30);
+    passClock.start();
     cb->beginPass(sceneTarget, sceneClear,
                   QRhiDepthStencilClearValue(1.0f, 0), updates);
     // 注意：这里不能先 setViewport——QRhi 的 Vulkan 后端只在已有当前管线时
@@ -3114,7 +3124,10 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         }
         drawMultiView(cb, meshes, width, height);
         cb->endPass();
+        m_scenePassMs = float(passClock.nsecsElapsed()) / 1.0e6f;
+        passClock.start();
         finishPost();
+        m_postPassMs = float(passClock.nsecsElapsed()) / 1.0e6f;
         return;
     }
 
@@ -3263,5 +3276,8 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
     drawAxisLabels(cb, 0);
 
     cb->endPass();
+    m_scenePassMs = float(passClock.nsecsElapsed()) / 1.0e6f;
+    passClock.start();
     finishPost();
+    m_postPassMs = float(passClock.nsecsElapsed()) / 1.0e6f;
 }
