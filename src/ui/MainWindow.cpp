@@ -562,6 +562,27 @@ QMatrix4x4 matrixFromParams(const MainWindow::MeshParams& params) {
   return transform;
 }
 
+/// @brief 场景节点世界空间变换撤销命令（直接保存局部矩阵）
+class NodeMatrixCommand : public QUndoCommand {
+ public:
+  NodeMatrixCommand(MainWindow* window, int node, const QMatrix4x4& oldTransform,
+                    const QMatrix4x4& newTransform)
+      : m_window(window), m_node(node), m_old(oldTransform),
+        m_new(newTransform) {
+    setText("Transform Node (World)");
+  }
+
+  void undo() override { m_window->applyNodeMatrix(m_node, m_old); }
+  void redo() override { m_window->applyNodeMatrix(m_node, m_new); }
+
+ private:
+  MainWindow* m_window = nullptr;
+  int m_node = -1;
+  QMatrix4x4 m_old;
+  QMatrix4x4 m_new;
+};
+
+
 bool sameMaterial(const Material& a, const Material& b) {
   return a.ambient == b.ambient && a.diffuse == b.diffuse &&
          a.specular == b.specular && a.shininess == b.shininess &&
@@ -2064,10 +2085,29 @@ void MainWindow::setupObjectDock() {
         connect(m_scaleSpin[i], &QDoubleSpinBox::editingFinished,
                 this, &MainWindow::onTransformCommitted);
     }
+
+    // C3：变换面板局部/世界坐标切换（与“Reset Transform”同一行，避免增加最小高度）
+    m_worldSpaceCheck = new QCheckBox("World", panel);
+    m_worldSpaceCheck->setChecked(m_transformWorldSpace);
+    m_worldSpaceCheck->setToolTip(
+        "Show and edit transforms in world space instead of local/parent space");
+    connect(m_worldSpaceCheck, &QCheckBox::toggled, this, [this](bool world) {
+        m_transformWorldSpace = world;
+        m_worldEditBefore.clear();
+        m_worldEditBase.clear();
+        m_worldNodeEditActive = false;
+        QSettings().setValue("preferences/transformWorldSpace", world);
+        updateTransformUi();
+    });
+
     layout->addWidget(transformGroup);
 
+    auto* resetRow = new QHBoxLayout();
     auto* resetTransformButton = new QPushButton("Reset Transform", panel);
-    layout->addWidget(resetTransformButton);
+    resetRow->addWidget(resetTransformButton);
+    resetRow->addWidget(m_worldSpaceCheck);
+    resetRow->addStretch();
+    layout->addLayout(resetRow);
 
     connect(m_objectTree, &QTreeWidget::itemSelectionChanged,
             this, &MainWindow::onObjectSelectionChanged);
@@ -2246,6 +2286,10 @@ void MainWindow::syncObjectSelectionFromView() {
         m_selectedNode = items.first()->data(0, TreeItemIndexRole).toInt();
     }
     m_updatingObjectUi = false;
+    // 选中变化后世界空间编辑的撤销基线失效
+    m_worldEditBefore.clear();
+    m_worldEditBase.clear();
+    m_worldNodeEditActive = false;
     updateTransformUi();
 }
 
@@ -2355,6 +2399,10 @@ void MainWindow::applyMeshEditStates(const QVector<MeshEditState>& states) {
     if (!m_rhiWidget) {
         return;
     }
+    // 撤销/重做会直接改写状态，世界空间编辑基线不再有效
+    m_worldEditBefore.clear();
+    m_worldEditBase.clear();
+    m_worldNodeEditActive = false;
     m_updatingObjectUi = true;
     for (const MeshEditState& state : states) {
         if (state.index < 0 || state.index >= m_rhiWidget->meshCount()) {
@@ -2479,8 +2527,10 @@ void MainWindow::updateTransformUi() {
                 m_selectedNode,
                 decomposeParams(m_rhiWidget->sceneNodeTransform(m_selectedNode)));
         }
-        const MeshParams params =
-            decomposeParams(m_rhiWidget->sceneNodeTransform(m_selectedNode));
+        const MeshParams params = decomposeParams(
+            m_transformWorldSpace
+                ? m_rhiWidget->sceneNodeWorldTransform(m_selectedNode)
+                : m_rhiWidget->sceneNodeTransform(m_selectedNode));
         for (int i = 0; i < 3; ++i) {
             m_translateSpin[i]->setValue(params.translate[i]);
             m_rotateSpin[i]->setValue(params.rotate[i]);
@@ -2497,7 +2547,10 @@ void MainWindow::updateTransformUi() {
     const int row = m_rhiWidget->selectedMesh();
     const bool valid = (row >= 0 && row < m_meshParams.size());
     if (valid) {
-        const MeshParams& params = m_meshParams[row];
+        MeshParams params = m_meshParams[row];
+        if (m_transformWorldSpace) {
+            params = decomposeParams(m_rhiWidget->meshWorldTransform(row));
+        }
         for (int i = 0; i < 3; ++i) {
             m_translateSpin[i]->setValue(params.translate[i]);
             m_rotateSpin[i]->setValue(params.rotate[i]);
@@ -2546,6 +2599,10 @@ void MainWindow::onObjectSelectionChanged() {
     m_updatingObjectUi = true;
     m_rhiWidget->setSelectedMeshes(indices);
     m_updatingObjectUi = false;
+    // 选中变化后世界空间编辑的撤销基线失效
+    m_worldEditBefore.clear();
+    m_worldEditBase.clear();
+    m_worldNodeEditActive = false;
     updateTransformUi();
 }
 
@@ -2587,15 +2644,19 @@ void MainWindow::onTransformChanged() {
             params.rotate[i] = float(m_rotateSpin[i]->value());
             params.scale[i] = float(m_scaleSpin[i]->value());
         }
-        QMatrix4x4 transform;
-        transform.translate(params.translate);
-        transform.rotate(params.rotate.x(), 1, 0, 0);
-        transform.rotate(params.rotate.y(), 0, 1, 0);
-        transform.rotate(params.rotate.z(), 0, 0, 1);
-        transform.scale(params.scale);
+        const QMatrix4x4 transform = matrixFromParams(params);
 
+        if (m_transformWorldSpace && !m_worldNodeEditActive) {
+            m_worldNodeEditBefore =
+                m_rhiWidget->sceneNodeTransform(m_selectedNode);
+            m_worldNodeEditActive = true;
+        }
         m_updatingObjectUi = true;
-        m_rhiWidget->setSceneNodeTransform(m_selectedNode, transform);
+        if (m_transformWorldSpace) {
+            m_rhiWidget->setSceneNodeWorldTransform(m_selectedNode, transform);
+        } else {
+            m_rhiWidget->setSceneNodeTransform(m_selectedNode, transform);
+        }
         m_updatingObjectUi = false;
         return;
     }
@@ -2604,6 +2665,74 @@ void MainWindow::onTransformChanged() {
     if (row < 0 || row >= m_meshParams.size()) {
         return;
     }
+
+    // C3 世界空间编辑：参数按世界变换解释，撤销基线在首次编辑时快照
+    if (m_transformWorldSpace) {
+        MeshParams worldParams;
+        for (int i = 0; i < 3; ++i) {
+            worldParams.translate[i] = float(m_translateSpin[i]->value());
+            worldParams.rotate[i] = float(m_rotateSpin[i]->value());
+            worldParams.scale[i] = float(m_scaleSpin[i]->value());
+        }
+        const QVector<int> selection = m_rhiWidget->selectedMeshes();
+        if (m_worldEditBefore.isEmpty()) {
+            m_worldEditBase.clear();
+            for (int index : selection) {
+                if (index < 0 || index >= m_rhiWidget->meshCount()) {
+                    continue;
+                }
+                MeshEditState state;
+                state.index = index;
+                state.name = m_rhiWidget->meshName(index);
+                state.visible = m_rhiWidget->isMeshVisible(index);
+                state.transform = m_rhiWidget->meshTransform(index);
+                state.material = m_rhiWidget->meshMaterial(index);
+                m_worldEditBefore.append(state);
+                m_worldEditBase.append(
+                    decomposeParams(m_rhiWidget->meshWorldTransform(index)));
+            }
+        }
+        if (selection.size() > 1 && !m_worldEditBase.isEmpty()) {
+            const MeshParams base = m_worldEditBase.first();
+            const QVector3D deltaTranslate =
+                worldParams.translate - base.translate;
+            const QVector3D deltaRotate = worldParams.rotate - base.rotate;
+            QVector3D scaleRatio(1.0f, 1.0f, 1.0f);
+            for (int i = 0; i < 3; ++i) {
+                if (qAbs(base.scale[i]) > 1e-6f) {
+                    scaleRatio[i] = worldParams.scale[i] / base.scale[i];
+                }
+            }
+            m_updatingObjectUi = true;
+            for (int i = 0; i < selection.size(); ++i) {
+                MeshParams target;
+                if (selection[i] == row) {
+                    target = worldParams;
+                } else if (i < m_worldEditBase.size()) {
+                    target = m_worldEditBase[i];
+                    target.translate += deltaTranslate;
+                    target.rotate += deltaRotate;
+                    target.scale = QVector3D(
+                        target.scale.x() * scaleRatio.x(),
+                        target.scale.y() * scaleRatio.y(),
+                        target.scale.z() * scaleRatio.z());
+                } else {
+                    continue;
+                }
+                m_rhiWidget->setMeshWorldTransform(selection[i],
+                                                   matrixFromParams(target));
+            }
+            m_updatingObjectUi = false;
+        } else {
+            m_updatingObjectUi = true;
+            m_rhiWidget->setMeshWorldTransform(row,
+                                               matrixFromParams(worldParams));
+            m_updatingObjectUi = false;
+        }
+        updateTransformUi();
+        return;
+    }
+
     // 记录编辑前状态（首个对象的已提交参数作为批量增量的基准）
     if (m_committedParams.size() != m_meshParams.size()) {
         m_committedParams = m_meshParams;
@@ -2666,6 +2795,21 @@ void MainWindow::onTransformCommitted() {
     }
 
     if (m_selectedNode >= 0) {
+        if (m_transformWorldSpace) {
+            if (!m_worldNodeEditActive) {
+                return;
+            }
+            const QMatrix4x4 before = m_worldNodeEditBefore;
+            const QMatrix4x4 after =
+                m_rhiWidget->sceneNodeTransform(m_selectedNode);
+            m_worldNodeEditActive = false;
+            m_nodeCommittedParams[m_selectedNode] = decomposeParams(after);
+            if (before != after) {
+                m_undoStack->push(new NodeMatrixCommand(
+                    this, m_selectedNode, before, after));
+            }
+            return;
+        }
         const MeshParams newParams =
             decomposeParams(m_rhiWidget->sceneNodeTransform(m_selectedNode));
         if (!m_nodeCommittedParams.contains(m_selectedNode)) {
@@ -2679,6 +2823,20 @@ void MainWindow::onTransformCommitted() {
         m_nodeCommittedParams[m_selectedNode] = newParams;
         m_undoStack->push(
             new NodeTransformCommand(this, m_selectedNode, oldParams, newParams));
+        return;
+    }
+
+    // C3 世界空间：用首次编辑时的快照生成一条统一撤销记录
+    if (m_transformWorldSpace) {
+        if (m_worldEditBefore.isEmpty()) {
+            return;
+        }
+        pushMeshStateCommand(
+            m_worldEditBefore,
+            QString("Transform %1 Object(s)").arg(m_worldEditBefore.size()));
+        m_worldEditBefore.clear();
+        m_worldEditBase.clear();
+        rebuildMeshParamsFromWidget();
         return;
     }
 
@@ -2776,21 +2934,45 @@ void MainWindow::applyNodeParams(int node, const MeshParams& params) {
     updateTransformUi();
 }
 
+void MainWindow::applyNodeMatrix(int node, const QMatrix4x4& transform) {
+    if (!m_rhiWidget || node < 0 || node >= m_rhiWidget->sceneNodeCount()) {
+        return;
+    }
+    m_updatingObjectUi = true;
+    m_rhiWidget->setSceneNodeTransform(node, transform);
+    m_updatingObjectUi = false;
+    m_nodeCommittedParams[node] = decomposeParams(transform);
+    updateTransformUi();
+}
+
 void MainWindow::onResetTransform() {
     if (!m_rhiWidget) {
         return;
     }
 
     if (m_selectedNode >= 0) {
-        const MeshParams before =
-            decomposeParams(m_rhiWidget->sceneNodeTransform(m_selectedNode));
+        const QMatrix4x4 beforeLocal =
+            m_rhiWidget->sceneNodeTransform(m_selectedNode);
         m_updatingObjectUi = true;
-        m_rhiWidget->resetSceneNodeTransform(m_selectedNode);
+        if (m_transformWorldSpace) {
+            m_rhiWidget->setSceneNodeWorldTransform(m_selectedNode,
+                                                    QMatrix4x4());
+        } else {
+            m_rhiWidget->resetSceneNodeTransform(m_selectedNode);
+        }
+        const QMatrix4x4 afterLocal =
+            m_rhiWidget->sceneNodeTransform(m_selectedNode);
         m_updatingObjectUi = false;
-        m_nodeCommittedParams[m_selectedNode] = MeshParams();
-        if (before != MeshParams()) {
-            m_undoStack->push(new NodeTransformCommand(
-                this, m_selectedNode, before, MeshParams()));
+        m_nodeCommittedParams[m_selectedNode] = decomposeParams(afterLocal);
+        if (beforeLocal != afterLocal) {
+            if (m_transformWorldSpace) {
+                m_undoStack->push(new NodeMatrixCommand(
+                    this, m_selectedNode, beforeLocal, afterLocal));
+            } else {
+                m_undoStack->push(new NodeTransformCommand(
+                    this, m_selectedNode, decomposeParams(beforeLocal),
+                    MeshParams()));
+            }
         }
         updateTransformUi();
         return;
@@ -2806,7 +2988,11 @@ void MainWindow::onResetTransform() {
         if (index < 0 || index >= m_rhiWidget->meshCount()) {
             continue;
         }
-        m_rhiWidget->setMeshTransform(index, QMatrix4x4());
+        if (m_transformWorldSpace) {
+            m_rhiWidget->setMeshWorldTransform(index, QMatrix4x4());
+        } else {
+            m_rhiWidget->setMeshTransform(index, QMatrix4x4());
+        }
     }
     m_updatingObjectUi = false;
     pushMeshStateCommand(before, "Reset Transform");
@@ -3415,6 +3601,8 @@ void MainWindow::loadGlobalPreferences() {
     m_prefs.language = settings.value("preferences/language", 0).toInt();
     m_prefs.textureMaxSize =
         settings.value("preferences/textureMaxSize", 0).toInt();
+    m_transformWorldSpace =
+        settings.value("preferences/transformWorldSpace", false).toBool();
 }
 
 MainWindow::GlobalPreferences MainWindow::currentPreferences() const {
@@ -3511,6 +3699,7 @@ void MainWindow::saveGlobalPreferences() {
     settings.setValue("preferences/gizmoLocal", m_prefs.gizmoLocal);
     settings.setValue("preferences/language", m_prefs.language);
     settings.setValue("preferences/textureMaxSize", m_prefs.textureMaxSize);
+    settings.setValue("preferences/transformWorldSpace", m_transformWorldSpace);
     settings.sync();
 }
 

@@ -21,6 +21,7 @@
 #include <QFutureWatcher>
 #include <QHash>
 #include <QJsonObject>
+#include <QMatrix4x4>
 #include <QStringList>
 #include <QVector>
 #include <QVector3D>
@@ -35,6 +36,7 @@ class QActionGroup;
 class QDockWidget;
 class QDragEnterEvent;
 class QDropEvent;
+class QCheckBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
@@ -196,6 +198,8 @@ class MainWindow : public QMainWindow {
   void applyMeshParams(int index, const MeshParams& params);
   /// @brief 应用节点局部变换参数（供撤销/重做命令调用）
   void applyNodeParams(int node, const MeshParams& params);
+  /// @brief 直接应用节点局部变换矩阵（世界空间编辑的撤销/重做使用）
+  void applyNodeMatrix(int node, const QMatrix4x4& transform);
 
   // ── 统一撤销命令（状态回写）──────────────────────────────
   void applyMeshEditStates(const QVector<MeshEditState>& states);
@@ -357,6 +361,15 @@ class MainWindow : public QMainWindow {
   MeshParams m_gizmoOldParams;                   ///< gizmo 拖拽起始参数
   QString m_paramsSource;
   bool m_updatingObjectUi = false;
+
+  // ── C3 变换面板坐标空间 ──────────────────────────────────
+  QCheckBox* m_worldSpaceCheck = nullptr;
+  bool m_transformWorldSpace = false;  ///< false 局部 / true 世界
+  /// 世界空间编辑的撤销基线（首次编辑时快照，提交后清空）
+  QVector<MeshEditState> m_worldEditBefore;
+  QVector<MeshParams> m_worldEditBase;
+  QMatrix4x4 m_worldNodeEditBefore;
+  bool m_worldNodeEditActive = false;
 
   QUndoStack* m_undoStack = nullptr;
 

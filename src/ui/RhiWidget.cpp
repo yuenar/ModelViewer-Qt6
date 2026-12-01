@@ -645,6 +645,32 @@ void RhiWidget::resetMeshTransform(int index) {
     setMeshTransform(index, QMatrix4x4());
 }
 
+QMatrix4x4 RhiWidget::meshWorldTransform(int index) const {
+    if (index < 0 || index >= m_meshes.size() || !m_meshes[index]) {
+        return QMatrix4x4();
+    }
+    const int node = (index < m_meshNode.size()) ? m_meshNode[index] : -1;
+    const QMatrix4x4 local = (index < m_meshLocalTransforms.size())
+                                 ? m_meshLocalTransforms[index]
+                                 : QMatrix4x4();
+    return accumulateNodeTransform(node) * local;
+}
+
+bool RhiWidget::setMeshWorldTransform(int index, const QMatrix4x4& transform) {
+    if (index < 0 || index >= m_meshes.size() || !m_meshes[index]) {
+        return false;
+    }
+    const int node = (index < m_meshNode.size()) ? m_meshNode[index] : -1;
+    bool invertible = false;
+    const QMatrix4x4 parentWorld = accumulateNodeTransform(node);
+    const QMatrix4x4 local = parentWorld.inverted(&invertible) * transform;
+    if (!invertible) {
+        return false;
+    }
+    setMeshTransform(index, local);
+    return true;
+}
+
 void RhiWidget::showAllMeshes(bool visible) {
     for (RhiMesh* mesh : m_meshes) {
         if (mesh) {
@@ -1001,6 +1027,30 @@ void RhiWidget::setSceneNodeTransform(int node, const QMatrix4x4& transform) {
 
 void RhiWidget::resetSceneNodeTransform(int node) {
     setSceneNodeTransform(node, QMatrix4x4());
+}
+
+QMatrix4x4 RhiWidget::sceneNodeWorldTransform(int node) const {
+    if (node < 0 || node >= m_sceneNodes.size()) {
+        return QMatrix4x4();
+    }
+    return accumulateNodeTransform(node);
+}
+
+bool RhiWidget::setSceneNodeWorldTransform(int node,
+                                           const QMatrix4x4& transform) {
+    if (node < 0 || node >= m_sceneNodes.size()) {
+        return false;
+    }
+    const int parent = m_sceneNodes[node].parent;
+    const QMatrix4x4 parentWorld =
+        (parent >= 0) ? accumulateNodeTransform(parent) : QMatrix4x4();
+    bool invertible = false;
+    const QMatrix4x4 local = parentWorld.inverted(&invertible) * transform;
+    if (!invertible) {
+        return false;
+    }
+    setSceneNodeTransform(node, local);
+    return true;
 }
 
 QMatrix4x4 RhiWidget::accumulateNodeTransform(int node) const {

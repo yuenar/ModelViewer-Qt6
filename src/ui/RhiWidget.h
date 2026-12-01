@@ -238,6 +238,10 @@ class RhiWidget : public QRhiWidget {
   QMatrix4x4 meshTransform(int index) const;
   void setMeshTransform(int index, const QMatrix4x4& transform);
   void resetMeshTransform(int index);
+  /// @brief 网格世界变换 = 祖先节点变换乘积 × 网格局部变换
+  QMatrix4x4 meshWorldTransform(int index) const;
+  /// @brief 以世界变换写回网格（自动换算为父节点局部空间），失败返回 false
+  bool setMeshWorldTransform(int index, const QMatrix4x4& transform);
   void showAllMeshes(bool visible);
   void swapMeshVisibility();
 
@@ -278,6 +282,10 @@ class RhiWidget : public QRhiWidget {
   QMatrix4x4 sceneNodeTransform(int node) const;
   void setSceneNodeTransform(int node, const QMatrix4x4& transform);
   void resetSceneNodeTransform(int node);
+  /// @brief 节点世界变换（祖先链乘积，含自身局部变换）
+  QMatrix4x4 sceneNodeWorldTransform(int node) const;
+  /// @brief 以世界变换写回节点（自动换算为父节点局部空间），失败返回 false
+  bool setSceneNodeWorldTransform(int node, const QMatrix4x4& transform);
 
   float fps() const { return m_fps; }
   QString renderModeName() const;
