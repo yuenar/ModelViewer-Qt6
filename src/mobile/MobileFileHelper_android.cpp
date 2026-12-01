@@ -186,12 +186,17 @@ void MobileFileHelper::launchPicker() {
       "android/content/Intent", "(Ljava/lang/String;)V",
       QJniObject::fromString(QStringLiteral("android.intent.action.OPEN_DOCUMENT"))
           .object<jstring>());
-  intent.callMethod<void>(
-      "addCategory", "(Ljava/lang/String;)V",
+  // 注意：Intent.addCategory / Intent.setType 返回 Intent 而不是 void，
+  // JNI 签名必须写成 (Ljava/lang/String;)Landroid/content/Intent;。
+  // 若按 "V" 调用会抛 NoSuchMethodError（日志里表现为
+  // "no non-static method Intent.addCategory(String)V"），
+  // 随后 intent 缺少 type，系统抛 ActivityNotFoundException。
+  intent.callObjectMethod(
+      "addCategory", "(Ljava/lang/String;)Landroid/content/Intent;",
       QJniObject::fromString(QStringLiteral("android.intent.category.OPENABLE"))
           .object<jstring>());
-  intent.callMethod<void>(
-      "setType", "(Ljava/lang/String;)V",
+  intent.callObjectMethod(
+      "setType", "(Ljava/lang/String;)Landroid/content/Intent;",
       QJniObject::fromString(QStringLiteral("*/*")).object<jstring>());
 
   {

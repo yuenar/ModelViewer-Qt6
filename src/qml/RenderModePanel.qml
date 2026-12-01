@@ -10,12 +10,16 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import ModelViewer
 
 Drawer {
     id: panel
 
     edge: Qt.RightEdge
     width: Math.min(parent.width * 0.78, 340)
+    // Drawer 的隐式高度来自 contentItem；内容用 Flickable 铺满时隐式高度为 0，
+    // 必须显式给出窗口高度，否则面板只会展开成顶部一条细条。
+    height: parent ? parent.height : 0
 
     signal renderModeSelected(int mode)
     signal displayStyleSelected(int style)

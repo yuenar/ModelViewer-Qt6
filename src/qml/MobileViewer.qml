@@ -148,6 +148,7 @@ ApplicationWindow {
 
         edge: Qt.LeftEdge
         width: Math.min(root.width * 0.78, 320)
+        height: parent ? parent.height : root.height
 
         // 打开任意一项后收起抽屉。
         // 注意：若动作是打开另一个 Drawer（如渲染面板），必须等本抽屉
@@ -323,6 +324,7 @@ ApplicationWindow {
         id: sceneDrawer
         edge: Qt.RightEdge
         width: Math.min(root.width * 0.78, 320)
+        height: parent ? parent.height : root.height
 
         Item {
             anchors.fill: parent
