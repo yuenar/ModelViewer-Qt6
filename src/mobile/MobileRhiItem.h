@@ -19,6 +19,8 @@
 #include <QImage>
 #include <QSize>
 #include <QVector>
+#include <QVector3D>
+#include <QVector4D>
 #include <QtQuick/QQuickRhiItem>
 
 #include "../core/Light.h"
@@ -84,6 +86,7 @@ class MobileRhiItemRenderer : public QQuickRhiItemRenderer {
 
  private:
   void initializeRenderer(QRhiCommandBuffer* cb);
+  void applyCachedSettings();
   bool grabFrame(QRhiCommandBuffer* cb);
   void flushStats();
 
@@ -101,6 +104,29 @@ class MobileRhiItemRenderer : public QQuickRhiItemRenderer {
   QVector<RhiMesh*> m_meshes;
   bool m_renderPaused = false;
 
+  // ── 渲染参数快照（Vulkan 延迟初始化 m_renderer 后首帧补应用）───
+  int m_renderMode = 0;
+  int m_displayStyle = 0;
+  bool m_multiView = false;
+  bool m_axisVisible = false;
+  bool m_gridVisible = false;
+  bool m_cullingEnabled = true;
+  bool m_lodEnabled = true;
+  float m_normalLength = 0.1f;
+  QVector4D m_clipPlane{-1.0f, 0.0f, 0.0f, 0.0f};
+  int m_selectedMesh = -1;
+  QVector3D m_bgTopColor{0.2f, 0.2f, 0.3f};
+  QVector3D m_bgBotColor{0.1f, 0.1f, 0.15f};
+  bool m_fxaa = false;
+  bool m_ao = false;
+  bool m_tonemap = false;
+  float m_exposure = 0.45f;
+  bool m_bloom = false;
+  float m_vignetteStrength = 0.0f;
+  bool m_outline = false;
+  QImage m_pendingDiffuse;
+  bool m_pendingUploadReset = false;
+
   // ── 截图 ──────────────────────────────────────────────────────
   bool m_grabRequested = false;
   QImage m_grabbedImage;
@@ -114,6 +140,7 @@ class MobileRhiItemRenderer : public QQuickRhiItemRenderer {
   QElapsedTimer m_fpsTimer;
   int m_frameCounter = 0;
   float m_fps = 0.0f;
+  bool m_statsFlushedOnce = false;
 
   bool m_pendingInit = false;  ///< initialize 的 cb 为空时推迟到 render()
 };

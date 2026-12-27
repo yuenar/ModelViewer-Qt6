@@ -48,8 +48,8 @@ Drawer {
         { name: qsTr("拟真"),          value: 3 }
     ]
 
-    property int currentRenderMode: 0
-    property int currentDisplayStyle: 0
+    property int currentRenderMode: ViewerBridge.renderMode
+    property int currentDisplayStyle: ViewerBridge.displayStyle
 
     Flickable {
         anchors.fill: parent
@@ -81,7 +81,6 @@ Drawer {
                     highlighted: modelData.value === panel.currentRenderMode
 
                     onClicked: {
-                        panel.currentRenderMode = modelData.value
                         panel.renderModeSelected(modelData.value)
                     }
                 }
@@ -106,7 +105,6 @@ Drawer {
                     highlighted: modelData.value === panel.currentDisplayStyle
 
                     onClicked: {
-                        panel.currentDisplayStyle = modelData.value
                         panel.displayStyleSelected(modelData.value)
                     }
                 }

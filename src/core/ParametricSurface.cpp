@@ -68,8 +68,40 @@ void updateBounds(CpuMesh& mesh) {
     }
 }
 
+void stitchGridNormals(CpuMesh& mesh, int nu, int nv,
+                       bool stitchU, bool stitchV) {
+    auto indexAt = [nu](int i, int j) {
+        return j * (nu + 1) + i;
+    };
+    if (stitchU) {
+        for (int j = 0; j <= nv; ++j) {
+            const int left = indexAt(0, j);
+            const int right = indexAt(nu, j);
+            QVector3D avg = mesh.vertices[left].normal + mesh.vertices[right].normal;
+            if (avg.lengthSquared() > 1e-12f) {
+                avg.normalize();
+                mesh.vertices[left].normal = avg;
+                mesh.vertices[right].normal = avg;
+            }
+        }
+    }
+    if (stitchV) {
+        for (int i = 0; i <= nu; ++i) {
+            const int bottom = indexAt(i, 0);
+            const int top = indexAt(i, nv);
+            QVector3D avg = mesh.vertices[bottom].normal + mesh.vertices[top].normal;
+            if (avg.lengthSquared() > 1e-12f) {
+                avg.normalize();
+                mesh.vertices[bottom].normal = avg;
+                mesh.vertices[top].normal = avg;
+            }
+        }
+    }
+}
+
 CpuMesh buildGrid(int nu, int nv, const GridFunction& function,
-                  const QString& name, bool closedVolume) {
+                  const QString& name, bool closedVolume,
+                  bool stitchU = false, bool stitchV = false) {
     CpuMesh mesh;
     mesh.name = name;
     mesh.baseColor = QVector3D(0.75f, 0.78f, 0.82f);
@@ -99,6 +131,9 @@ CpuMesh buildGrid(int nu, int nv, const GridFunction& function,
     }
 
     computeNormals(mesh);
+    if (stitchU || stitchV) {
+        stitchGridNormals(mesh, nu, nv, stitchU, stitchV);
+    }
     fixWinding(mesh, closedVolume);
     updateBounds(mesh);
     return mesh;
@@ -159,7 +194,7 @@ CpuMesh sphere(float radius, int slices, int stacks) {
                                           radius * qCos(phi),
                                           radius * qSin(phi) * qSin(theta));
                      },
-                     "Sphere", true);
+                     "Sphere", true, true, false);
 }
 
 CpuMesh torus(float majorRadius, float minorRadius, int slices, int stacks) {
@@ -172,7 +207,7 @@ CpuMesh torus(float majorRadius, float minorRadius, int slices, int stacks) {
                                           minorRadius * qSin(phi),
                                           r * qSin(theta));
                      },
-                     "Torus", true);
+                     "Torus", true, true, true);
 }
 
 CpuMesh cylinder(float radius, float height, int slices) {
@@ -192,6 +227,7 @@ CpuMesh cylinder(float radius, float height, int slices) {
     appendCap(mesh, -halfHeight, radius, slices, false);
 
     computeNormals(mesh);
+    stitchGridNormals(mesh, slices, 1, true, false);
     fixWinding(mesh, true);
     updateBounds(mesh);
     return mesh;
@@ -213,6 +249,7 @@ CpuMesh cone(float radius, float height, int slices) {
     appendCap(mesh, -halfHeight, radius, slices, false);
 
     computeNormals(mesh);
+    stitchGridNormals(mesh, slices, 1, true, false);
     fixWinding(mesh, true);
     updateBounds(mesh);
     return mesh;

@@ -37,6 +37,7 @@ QString g_logPath;
 QStringList g_recent;
 Log::Level g_level = Log::Level::Info;
 bool g_installed = false;
+QtMessageHandler g_prevHandler = nullptr;
 
 /// @brief 把 Qt 消息类型映射到统一日志级别（Fatal 按 Error 处理）
 Log::Level levelFromQt(QtMsgType type) {
@@ -88,7 +89,8 @@ void rotateLocked() {
 
 /// @brief 接管 qDebug/qInfo/qWarning/qCritical 的消息处理器
 /// 内存记录最近 500 行供诊断包使用；Warning 及以上同时输出到 stderr
-void messageHandler(QtMsgType type, const QMessageLogContext&, const QString& msg) {
+void messageHandler(QtMsgType type, const QMessageLogContext& context,
+                    const QString& msg) {
   const Log::Level level = levelFromQt(type);
   // 错误始终记录，其余按当前级别过滤
   if (level < g_level && level != Log::Level::Error) {
@@ -114,9 +116,16 @@ void messageHandler(QtMsgType type, const QMessageLogContext&, const QString& ms
     }
   }
 
+#if defined(Q_OS_ANDROID)
+  // Android 上 stderr 不会进入 logcat，转发给 Qt 默认处理器输出到 logcat
+  if (g_prevHandler) {
+    g_prevHandler(type, context, msg);
+  }
+#else
   if (level >= Log::Level::Warning) {
     std::fprintf(stderr, "%s\n", line.toLocal8Bit().constData());
   }
+#endif
 }
 
 }  // namespace
@@ -154,7 +163,7 @@ void install() {
   g_file.setFileName(g_logPath);
   (void)g_file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text);
 
-  qInstallMessageHandler(messageHandler);
+  g_prevHandler = qInstallMessageHandler(messageHandler);
 }
 
 void shutdown() {

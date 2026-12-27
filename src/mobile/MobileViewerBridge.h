@@ -64,6 +64,8 @@ class MobileViewerBridge : public QObject {
                  selectedTranslationChanged)
 
   // 移动端设置面板绑定（持久化到 QSettings）
+  Q_PROPERTY(int renderMode READ renderMode NOTIFY renderModeChanged)
+  Q_PROPERTY(int displayStyle READ displayStyle NOTIFY displayStyleChanged)
   Q_PROPERTY(bool axisVisible READ axisVisible NOTIFY settingsChanged)
   Q_PROPERTY(bool gridVisible READ gridVisible NOTIFY settingsChanged)
   Q_PROPERTY(bool cullingEnabled READ cullingEnabled NOTIFY settingsChanged)
@@ -207,6 +209,7 @@ class MobileViewerBridge : public QObject {
   void modelLoaded(const QString& label, int meshCount, int triangles);
   void loadError(const QString& message);
   void renderModeChanged(int mode);
+  void displayStyleChanged(int style);
   void selectionChanged(int index);
   void selectionUpdated();
   void selectedTranslationChanged();

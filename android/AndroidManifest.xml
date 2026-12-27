@@ -10,7 +10,9 @@
   - 本目录（QT_ANDROID_PACKAGE_SOURCE_DIR）会与 Qt 官方模板合并，
     res/drawable/icon.png 覆盖默认应用图标。
 -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    android:versionCode="1"
+    android:versionName="1.1.0">
 
     <!-- OpenGL ES 3.1（低版本系统回退后端） -->
     <uses-feature

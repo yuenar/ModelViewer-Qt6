@@ -37,7 +37,45 @@
 #include <QSize>
 #include <QSurfaceFormat>
 #if defined(Q_OS_ANDROID)
+#include <QJniEnvironment>
 #include <QJniObject>
+#include <QTimer>
+#include <QtCore/qcoreapplication_platform.h>
+
+namespace {
+
+/// @brief 设置系统状态栏与导航栏为深色背景模式（白色图标），适配深色主题
+void applyDarkSystemBars(int sdkInt) {
+    if (sdkInt < 30) {
+        return;
+    }
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() {
+        const QJniObject activity =
+            QNativeInterface::QAndroidApplication::context();
+        if (!activity.isValid()) {
+            return;
+        }
+        const QJniObject window = activity.callObjectMethod(
+            "getWindow", "()Landroid/view/Window;");
+        if (!window.isValid()) {
+            return;
+        }
+        const QJniObject controller = window.callObjectMethod(
+            "getInsetsController", "()Landroid/view/WindowInsetsController;");
+        if (controller.isValid()) {
+            // APPEARANCE_LIGHT_STATUS_BARS (8) | APPEARANCE_LIGHT_NAVIGATION_BARS (16)
+            constexpr jint kLightSystemBarsMask = 8 | 16;
+            controller.callMethod<void>("setSystemBarsAppearance", "(II)V",
+                                        jint(0), kLightSystemBarsMask);
+        }
+        QJniEnvironment env;
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    });
+}
+
+}  // namespace
 #endif
 
 #include "core/Log.h"
@@ -102,6 +140,17 @@ int main(int argc, char* argv[]) {
         &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
         []() { QCoreApplication::exit(-1); }, Qt::QueuedConnection);
     engine.load(url);
+
+#if defined(Q_OS_ANDROID)
+    // edge-to-edge 下确保状态栏/导航栏图标为浅色（适配深色主界面）
+    QTimer::singleShot(0, &app, [sdkInt]() { applyDarkSystemBars(sdkInt); });
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &app,
+                     [sdkInt](Qt::ApplicationState state) {
+                         if (state == Qt::ApplicationActive) {
+                             applyDarkSystemBars(sdkInt);
+                         }
+                     });
+#endif
 
     // 说明：单例对象不设 parent（qmlRegisterSingletonInstance 不接管所有权）；
     // 进程退出时由操作系统回收，避免与 engine 析构顺序竞争。

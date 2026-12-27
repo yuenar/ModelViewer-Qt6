@@ -71,6 +71,7 @@ Page {
             // 系统文件选择器
             ToolButton {
                 icon.source: "qrc:/icons/fileopen.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 onClicked: {

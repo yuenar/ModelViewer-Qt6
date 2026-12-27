@@ -68,7 +68,7 @@ bool shareFile(const QString& localPath, const QString& mimeType,
 
   const QJniObject values("android/content/ContentValues");
   values.callMethod<void>("put", "(Ljava/lang/String;Ljava/lang/String;)V",
-                          stringArg(QStringLiteral("display_name"))
+                          stringArg(QStringLiteral("_display_name"))
                               .object<jstring>(),
                           stringArg(displayName).object<jstring>());
   values.callMethod<void>("put", "(Ljava/lang/String;Ljava/lang/String;)V",
@@ -83,10 +83,12 @@ bool shareFile(const QString& localPath, const QString& mimeType,
                             stringArg(QStringLiteral("relative_path"))
                                 .object<jstring>(),
                             stringArg(relativePath).object<jstring>());
-    values.callMethod<void>("put", "(Ljava/lang/String;Ljava/lang/String;)V",
+    const QJniObject pendingOne = QJniObject::callStaticObjectMethod(
+        "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;", jint(1));
+    values.callMethod<void>("put", "(Ljava/lang/String;Ljava/lang/Integer;)V",
                             stringArg(QStringLiteral("is_pending"))
                                 .object<jstring>(),
-                            stringArg(QStringLiteral("1")).object<jstring>());
+                            pendingOne.object<jobject>());
   }
 
   const QJniObject collection = QJniObject::getStaticObjectField(
@@ -97,10 +99,15 @@ bool shareFile(const QString& localPath, const QString& mimeType,
     return fail(QStringLiteral("无法访问 MediaStore"));
   }
 
+  QJniEnvironment env;
   const QJniObject uri = resolver.callObjectMethod(
       "insert",
       "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;",
       collection.object<jobject>(), values.object<jobject>());
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return fail(QStringLiteral("MediaStore 插入异常"));
+  }
   if (!uri.isValid()) {
     return fail(QStringLiteral("MediaStore 插入失败"));
   }
@@ -108,12 +115,15 @@ bool shareFile(const QString& localPath, const QString& mimeType,
   const QJniObject stream = resolver.callObjectMethod(
       "openOutputStream", "(Landroid/net/Uri;)Ljava/io/OutputStream;",
       uri.object<jobject>());
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return fail(QStringLiteral("打开 MediaStore 输出流异常"));
+  }
   if (!stream.isValid()) {
     return fail(QStringLiteral("无法写入 MediaStore"));
   }
 
   {
-    QJniEnvironment env;
     jbyteArray array = env->NewByteArray(jsize(bytes.size()));
     env->SetByteArrayRegion(array, 0, jsize(bytes.size()),
                             reinterpret_cast<const jbyte*>(bytes.constData()));
@@ -128,16 +138,22 @@ bool shareFile(const QString& localPath, const QString& mimeType,
 
   if (sdkInt >= 29) {
     const QJniObject doneValues("android/content/ContentValues");
-    doneValues.callMethod<void>("put", "(Ljava/lang/String;Ljava/lang/String;)V",
-                                stringArg(QStringLiteral("is_pending"))
-                                    .object<jstring>(),
-                                stringArg(QStringLiteral("0")).object<jstring>());
-    resolver.callObjectMethod(
+    const QJniObject pendingZero = QJniObject::callStaticObjectMethod(
+        "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;", jint(0));
+    doneValues.callMethod<void>(
+        "put", "(Ljava/lang/String;Ljava/lang/Integer;)V",
+        stringArg(QStringLiteral("is_pending")).object<jstring>(),
+        pendingZero.object<jobject>());
+    resolver.callMethod<jint>(
         "update",
         "(Landroid/net/Uri;Landroid/content/ContentValues;"
         "Ljava/lang/String;[Ljava/lang/String;)I",
         uri.object<jobject>(), doneValues.object<jobject>(), jobject(nullptr),
         jobjectArray(nullptr));
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      return fail(QStringLiteral("更新 MediaStore 状态失败"));
+    }
   }
 
   const QJniObject intent(
@@ -168,6 +184,10 @@ bool shareFile(const QString& localPath, const QString& mimeType,
                            kFlagNewTask | kFlagGrantRead);
   context.callMethod<void>("startActivity", "(Landroid/content/Intent;)V",
                            chooser.object<jobject>());
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return fail(QStringLiteral("启动分享面板失败"));
+  }
   return true;
 }
 

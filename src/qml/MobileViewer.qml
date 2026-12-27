@@ -20,10 +20,9 @@ ApplicationWindow {
     StackView {
         id: pageStack
         anchors.fill: parent
-        // Android 15 起强制 edge-to-edge，窗口会画到状态栏/手势条下面；
-        // 用 SafeArea 让内容整体避开系统栏（Qt 已内缩时该值为 0，无副作用）。
-        anchors.topMargin: SafeArea.margins.top
-        anchors.bottomMargin: SafeArea.margins.bottom
+        // 从 contentItem 读取 SafeArea，避免在自身上修改 anchors.*Margin 触发绑定循环
+        anchors.topMargin: root.contentItem.SafeArea.margins.top
+        anchors.bottomMargin: root.contentItem.SafeArea.margins.bottom
         initialItem: mainViewComponent
     }
 
@@ -173,12 +172,18 @@ ApplicationWindow {
             }
         }
 
-        Column {
+        Flickable {
             anchors.fill: parent
-            // 避让状态栏 / 底部手势条（Qt 已内缩时该值为 0）
-            anchors.topMargin: SafeArea.margins.top
-            anchors.bottomMargin: SafeArea.margins.bottom
-            spacing: 0
+            // Material Drawer 自身已通过 topPadding/bottomPadding 避让 SafeArea，
+            // 这里不再重复设置 SafeArea margin（也会触发绑定循环警告）。
+            contentWidth: width
+            contentHeight: menuColumn.implicitHeight
+            clip: true
+
+            Column {
+                id: menuColumn
+                width: parent.width
+                spacing: 0
 
             Label {
                 width: parent.width
@@ -200,6 +205,7 @@ ApplicationWindow {
                 width: parent.width
                 text: qsTr("打开模型")
                 icon.source: "qrc:/icons/fileopen.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 // 直接弹系统文件选择器（Android SAF 授权弹窗）
@@ -213,6 +219,7 @@ ApplicationWindow {
                 width: parent.width
                 text: qsTr("模型库")
                 icon.source: "qrc:/icons/section.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 onClicked: menuDrawer.closeAnd(
@@ -224,6 +231,7 @@ ApplicationWindow {
                 text: qsTr("渲染模式")
                 // wireframe.png 是深灰线框，深色抽屉上几乎不可见，改用浅色图标
                 icon.source: "qrc:/icons/shaded.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 // 渲染面板也是 Drawer：必须等本抽屉关闭动画结束再打开
@@ -234,6 +242,7 @@ ApplicationWindow {
                 width: parent.width
                 text: qsTr("场景对象")
                 icon.source: "qrc:/icons/section.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 onClicked: menuDrawer.runAfterClose(
@@ -244,6 +253,7 @@ ApplicationWindow {
                 width: parent.width
                 text: qsTr("适配视图")
                 icon.source: "qrc:/icons/fit-all.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 onClicked: menuDrawer.closeAnd(() => ViewerBridge.fitView())
@@ -254,15 +264,17 @@ ApplicationWindow {
                 text: qsTr("正交投影")
                 icon.source: orthoSwitch.checked ? "qrc:/icons/Ortho.png"
                                                  : "qrc:/icons/Perspective.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
-                onClicked: orthoSwitch.toggle()
+                onClicked: ViewerBridge.setOrthographic(!ViewerBridge.orthographic)
 
                 Switch {
                     id: orthoSwitch
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
+                    checked: ViewerBridge.orthographic
                     onToggled: ViewerBridge.setOrthographic(checked)
                 }
             }
@@ -271,6 +283,7 @@ ApplicationWindow {
                 width: parent.width
                 text: qsTr("截图")
                 icon.source: "qrc:/icons/export.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 onClicked: menuDrawer.closeAnd(
@@ -281,6 +294,7 @@ ApplicationWindow {
                 width: parent.width
                 text: qsTr("导出 GLB")
                 icon.source: "qrc:/icons/export.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 onClicked: menuDrawer.closeAnd(
@@ -291,6 +305,7 @@ ApplicationWindow {
                 width: parent.width
                 text: qsTr("导出诊断报告")
                 icon.source: "qrc:/icons/section.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 onClicked: menuDrawer.closeAnd(
@@ -301,6 +316,7 @@ ApplicationWindow {
                 width: parent.width
                 text: qsTr("四视角拼图")
                 icon.source: "qrc:/icons/fit-all.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 onClicked: menuDrawer.closeAnd(
@@ -311,10 +327,12 @@ ApplicationWindow {
                 width: parent.width
                 text: qsTr("分享最近导出")
                 icon.source: "qrc:/icons/export.png"
+                icon.color: "transparent"
                 icon.width: 24
                 icon.height: 24
                 onClicked: menuDrawer.closeAnd(
                                () => ViewerBridge.shareLastExport())
+            }
             }
         }
     }
@@ -328,8 +346,6 @@ ApplicationWindow {
 
         Item {
             anchors.fill: parent
-            anchors.topMargin: SafeArea.margins.top
-            anchors.bottomMargin: SafeArea.margins.bottom
 
             Label {
                 id: sceneHeader
@@ -471,11 +487,10 @@ ApplicationWindow {
         visible: message !== ""
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        // 避让底部手势条
-        anchors.bottomMargin: SafeArea.margins.bottom
+        // 对齐已避让底部手势条的 pageStack，避免重复读取 SafeArea 触发绑定循环
+        anchors.bottom: pageStack.bottom
         height: 44
-        color: "#c6222222"
+        color: "#f0222230"
 
         Label {
             anchors.fill: parent

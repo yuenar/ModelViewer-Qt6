@@ -45,27 +45,49 @@ int totalTriangles(const QVector<CpuMesh>& meshes) {
   return tris;
 }
 
+bool isDirectoryWritable(const QString& dir) {
+  if (dir.isEmpty() || !QDir().mkpath(dir)) {
+    return false;
+  }
+  const QString probePath =
+      dir + QStringLiteral("/.mv_write_probe_%1")
+                .arg(QDateTime::currentMSecsSinceEpoch());
+  QFile probe(probePath);
+  if (!probe.open(QIODevice::WriteOnly)) {
+    return false;
+  }
+  probe.close();
+  probe.remove();
+  return true;
+}
+
+QString resolveOutputPath(const QString& subdirName, const QString& fileName,
+                          QStandardPaths::StandardLocation publicLocation) {
+  const QString appPrivateDir =
+      QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
+      QLatin1Char('/') + subdirName;
+  const QString publicDir = QStandardPaths::writableLocation(publicLocation);
+#if defined(Q_OS_ANDROID)
+  // Android 10-17 分区存储下直接写公共目录常因权限失败；
+  // 优先写应用私有目录，对外分享经 MobileShare 写入 MediaStore。
+  const QStringList candidates = {appPrivateDir, publicDir};
+#else
+  const QStringList candidates = {publicDir, appPrivateDir};
+#endif
+  for (const QString& dir : candidates) {
+    if (isDirectoryWritable(dir)) {
+      return dir + QLatin1Char('/') + fileName;
+    }
+  }
+  return QString();
+}
+
 QString resolveScreenshotPath() {
   const QString stamp =
       QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
   const QString fileName = QStringLiteral("modelviewer_%1.png").arg(stamp);
-  // Android 10+ 分区存储下直接写公共 Pictures 可能失败，回退到应用
-  // 私有目录（无需权限）
-  const QStringList candidates = {
-      QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-      QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
-          QStringLiteral("/Pictures")};
-  for (const QString& dir : candidates) {
-    if (dir.isEmpty() || !QDir().mkpath(dir)) {
-      continue;
-    }
-    const QString path = dir + QLatin1Char('/') + fileName;
-    QFileInfo info(path);
-    if (info.isWritable() || !info.exists()) {
-      return path;
-    }
-  }
-  return QString();
+  return resolveOutputPath(QStringLiteral("Pictures"), fileName,
+                           QStandardPaths::PicturesLocation);
 }
 
 /// @brief 贴图按最长边限制缩放（不放大）
@@ -104,27 +126,14 @@ qint64 projectedTextureBytes(const QVector<CpuMesh>& meshes, int maxDimension) {
   return bytes;
 }
 
-/// @brief 导出文件路径：优先公共 Documents，失败回退应用私有目录
+/// @brief 导出文件路径：Android 优先应用私有目录，桌面优先公共 Documents
 QString resolveExportPath(const QString& prefix, const QString& suffix) {
   const QString stamp =
       QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
   const QString fileName =
       QStringLiteral("%1_%2.%3").arg(prefix, stamp, suffix);
-  const QStringList candidates = {
-      QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-      QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
-          QStringLiteral("/Documents")};
-  for (const QString& dir : candidates) {
-    if (dir.isEmpty() || !QDir().mkpath(dir)) {
-      continue;
-    }
-    const QString path = dir + QLatin1Char('/') + fileName;
-    QFileInfo info(path);
-    if (info.isWritable() || !info.exists()) {
-      return path;
-    }
-  }
-  return QString();
+  return resolveOutputPath(QStringLiteral("Documents"), fileName,
+                           QStandardPaths::DocumentsLocation);
 }
 
 }  // namespace
@@ -428,11 +437,12 @@ void MobileViewerBridge::setRenderMode(int mode) {
 }
 
 void MobileViewerBridge::setDisplayStyle(int style) {
-  if (style < 0 || style > 3) {
+  if (style < 0 || style > 3 || style == m_displayStyle) {
     return;
   }
   m_displayStyle = style;
   scheduleSaveSettings();
+  emit displayStyleChanged(style);
   requestFrame();
 }
 

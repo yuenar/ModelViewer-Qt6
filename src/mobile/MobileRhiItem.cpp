@@ -107,6 +107,40 @@ void MobileRhiItemRenderer::initializeRenderer(QRhiCommandBuffer* cb) {
   m_lastRt = renderTarget();
   m_renderer->initialize(cb);
   m_pendingInit = false;
+  applyCachedSettings();
+}
+
+void MobileRhiItemRenderer::applyCachedSettings() {
+  if (!m_renderer) {
+    return;
+  }
+  m_renderer->setRenderMode(m_renderMode);
+  m_renderer->setDisplayStyle(m_displayStyle);
+  m_renderer->setMultiView(m_multiView);
+  m_renderer->setAxisVisible(m_axisVisible);
+  m_renderer->setGridVisible(m_gridVisible);
+  m_renderer->setCullingEnabled(m_cullingEnabled);
+  m_renderer->setLodEnabled(m_lodEnabled);
+  m_renderer->setNormalLength(m_normalLength);
+  m_renderer->setClipPlane(m_clipPlane);
+  m_renderer->setSelectedMesh(m_selectedMesh);
+  m_renderer->setBackgroundColors(m_bgTopColor, m_bgBotColor);
+  m_renderer->setPostProcessing(m_fxaa, m_ao);
+  m_renderer->setToneMapping(m_tonemap);
+  m_renderer->setExposure(m_exposure);
+  m_renderer->setBloom(m_bloom);
+  m_renderer->setVignette(m_vignetteStrength);
+  m_renderer->setOutline(m_outline);
+
+  if (!m_pendingDiffuse.isNull()) {
+    m_renderer->setDiffuseTexture(m_pendingDiffuse);
+    m_pendingDiffuse = QImage();
+  }
+  if (m_pendingUploadReset) {
+    m_renderer->resetMeshUploadFlag();
+    m_pendingUploadReset = false;
+    m_statsFlushedOnce = false;
+  }
 }
 
 void MobileRhiItemRenderer::synchronize(QQuickRhiItem* item) {
@@ -134,40 +168,36 @@ void MobileRhiItemRenderer::synchronize(QQuickRhiItem* item) {
   m_meshes = m_bridge->meshes();  // 旧对象在 retired 队列里保活，指针稳定
   m_renderPaused = m_bridge->isRenderPaused();
 
-  // 渲染器可能尚未创建（Vulkan 下 initialize() 拿到 cb 的时机不同）：
-  // 场景快照照常更新，render() 补建渲染器后本帧即可直接使用
-  if (!m_renderer) {
-    return;
-  }
-
-  m_renderer->setRenderMode(m_bridge->renderMode());
-  m_renderer->setDisplayStyle(m_bridge->displayStyle());
-  m_renderer->setMultiView(m_bridge->multiView());
-  m_renderer->setAxisVisible(m_bridge->axisVisible());
-  m_renderer->setGridVisible(m_bridge->gridVisible());
-  m_renderer->setCullingEnabled(m_bridge->cullingEnabled());
-  m_renderer->setLodEnabled(m_bridge->lodEnabled());
-  m_renderer->setNormalLength(m_bridge->normalLength());
-  m_renderer->setClipPlane(m_bridge->clipPlane());
-  m_renderer->setSelectedMesh(m_bridge->selectedMesh());
-  m_renderer->setBackgroundColors(m_bridge->backgroundTopColor(),
-                                  m_bridge->backgroundBottomColor());
-  m_renderer->setPostProcessing(m_bridge->fxaaEnabled(),
-                                m_bridge->aoEnabled());
-  m_renderer->setToneMapping(m_bridge->toneMappingEnabled());
-  m_renderer->setExposure(float(m_bridge->exposure()));
-  m_renderer->setBloom(m_bridge->bloomEnabled());
-  m_renderer->setVignette(m_bridge->vignetteEnabled() ? 0.4f : 0.0f);
-  m_renderer->setOutline(m_bridge->outlineEnabled());
+  // 先缓存所有参数与一次性请求，保证 Vulkan 延迟创建 m_renderer 时
+  // 首帧也能应用持久化设置、贴图、上传重置和截图请求。
+  m_renderMode = m_bridge->renderMode();
+  m_displayStyle = m_bridge->displayStyle();
+  m_multiView = m_bridge->multiView();
+  m_axisVisible = m_bridge->axisVisible();
+  m_gridVisible = m_bridge->gridVisible();
+  m_cullingEnabled = m_bridge->cullingEnabled();
+  m_lodEnabled = m_bridge->lodEnabled();
+  m_normalLength = m_bridge->normalLength();
+  m_clipPlane = m_bridge->clipPlane();
+  m_selectedMesh = m_bridge->selectedMesh();
+  m_bgTopColor = m_bridge->backgroundTopColor();
+  m_bgBotColor = m_bridge->backgroundBottomColor();
+  m_fxaa = m_bridge->fxaaEnabled();
+  m_ao = m_bridge->aoEnabled();
+  m_tonemap = m_bridge->toneMappingEnabled();
+  m_exposure = float(m_bridge->exposure());
+  m_bloom = m_bridge->bloomEnabled();
+  m_vignetteStrength = m_bridge->vignetteEnabled() ? 0.4f : 0.0f;
+  m_outline = m_bridge->outlineEnabled();
 
   const QImage diffuse = m_bridge->takePendingDiffuseTexture();
   if (!diffuse.isNull()) {
-    m_renderer->setDiffuseTexture(diffuse);
+    m_pendingDiffuse = diffuse;
   }
 
   // ④ 变更网格数据（动画 / 新模型）后重置上传标志
   if (m_bridge->takeUploadResetRequest()) {
-    m_renderer->resetMeshUploadFlag();
+    m_pendingUploadReset = true;
   }
 
   // ⑤ 截图请求 / 截图交付
@@ -177,6 +207,11 @@ void MobileRhiItemRenderer::synchronize(QQuickRhiItem* item) {
   if (!m_grabbedImage.isNull()) {
     m_bridge->deliverScreenshot(m_grabbedImage);
     m_grabbedImage = QImage();
+  }
+
+  // 渲染器已就绪则立即应用；否则等 render() 中 initializeRenderer() 后应用
+  if (m_renderer) {
+    applyCachedSettings();
   }
 }
 
@@ -238,9 +273,13 @@ void MobileRhiItemRenderer::render(QRhiCommandBuffer* cb) {
     m_grabRequested = false;
   }
 
-  // FPS 统计（1 秒窗口；统计文本经 queued 信号回 GUI 线程）
+  // FPS 统计（首帧立即刷新对象/三角数，之后每 1 秒窗口更新）
   ++m_frameCounter;
-  if (m_fpsTimer.isValid() && m_fpsTimer.elapsed() >= 1000) {
+  if (!m_statsFlushedOnce) {
+    m_statsFlushedOnce = true;
+    m_fpsTimer.start();
+    flushStats();
+  } else if (m_fpsTimer.isValid() && m_fpsTimer.elapsed() >= 1000) {
     m_fps = float(m_frameCounter) * 1000.0f / float(m_fpsTimer.elapsed());
     m_frameCounter = 0;
     m_fpsTimer.restart();
