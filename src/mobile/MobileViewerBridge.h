@@ -267,6 +267,8 @@ class MobileViewerBridge : public QObject {
   bool takeUploadResetRequest();
   /// @brief [SG-sync] 一次性读取并清除截图请求
   bool takeScreenshotRequest();
+  /// @brief [SG-sync] 一次性读取并清除内存回收请求
+  bool takeTrimMemoryRequest();
   /// @brief [SG-sync] 在渲染线程释放并删除退役网格（GUI 线程此刻阻塞）
   void reclaimRetiredMeshes();
   /// @brief [SG-sync] 渲染线程交付截图（转投 GUI 线程保存）
@@ -338,6 +340,9 @@ class MobileViewerBridge : public QObject {
   bool m_loading = false;
   bool m_uploadResetRequested = false;
   bool m_screenshotRequested = false;
+  bool m_trimMemoryRequested = false;
+  qint64 m_textureBudgetBytes = 64LL * 1024 * 1024;
+  int m_deviceTotalRamMB = 0;
   QString m_statsText;
   QString m_lastExportPath;
   QString m_lastExportMime;

@@ -119,6 +119,28 @@ void RhiRenderer::setShaderOverride(const QString& resourcePath,
     m_shaderOverrides.insert(resourcePath, filePath);
 }
 
+namespace {
+
+/// @brief 创建深度纹理，低配 GLES 不支持 D32F 时依次回退 D24 / D16
+QRhiTexture* createDepthTextureWithFallback(QRhi* rhi, const QSize& size) {
+    if (!rhi || size.isEmpty()) {
+        return nullptr;
+    }
+    const QRhiTexture::Format candidates[] = {
+        QRhiTexture::D32F, QRhiTexture::D24, QRhiTexture::D16};
+    for (QRhiTexture::Format fmt : candidates) {
+        QRhiTexture* tex =
+            rhi->newTexture(fmt, size, 1, QRhiTexture::RenderTarget);
+        if (tex->create()) {
+            return tex;
+        }
+        delete tex;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
 void RhiRenderer::clearShaderOverride(const QString& resourcePath) {
     QMutexLocker locker(&m_shaderMutex);
     m_shaderOverrides.remove(resourcePath);
@@ -135,7 +157,10 @@ void RhiRenderer::initialize(QRhiCommandBuffer* cb) {
     }
 
     createBuffers(cb);
-    createShadowResources();
+    // 阴影贴图按需分配：仅当初始模式就是阴影映射时立即创建，节省启动显存
+    if (m_renderMode == RenderMode::ShadowMapping) {
+        createShadowResources();
+    }
     createSkyboxGeometry(cb);
     createDiffuseTexture();
     createLabelResources(cb);
@@ -184,6 +209,142 @@ void RhiRenderer::rebuildPipelines() {
     }
     destroyPipelines();
     buildAllPipelines();
+}
+
+void RhiRenderer::buildShadowPipelines() {
+    destroyShadowPipelines();
+    if (!m_rhi || !m_shadowTexture[0] || !m_shadowTexture[1] ||
+        !m_shadowRt[0] || !m_shadowRt[1] || !m_shadowRp[0] ||
+        !m_shadowSampler || !m_diffuseTexture || !m_diffuseSampler ||
+        !m_defaultNormalTexture || !m_defaultMetalRoughTexture ||
+        !m_envSampler) {
+        return;
+    }
+
+    m_shadowSrb = m_rhi->newShaderResourceBindings();
+    m_shadowSrb->setBindings({
+        QRhiShaderResourceBinding::uniformBuffer(
+            0, QRhiShaderResourceBinding::VertexStage, m_shadowUBO),
+        QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+            4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
+            sizeof(SkinUBOData)),
+    });
+    m_shadowSrb->create();
+
+    PipelineDesc shadowDesc;
+    shadowDesc.vertShader = ":/shaders/shadow_depth.vert.qsb";
+    shadowDesc.fragShader = ":/shaders/shadow_depth.frag.qsb";
+    shadowDesc.layout = meshInputLayout();
+    shadowDesc.srb = m_shadowSrb;
+    shadowDesc.depthOp = QRhiGraphicsPipeline::LessOrEqual;
+    shadowDesc.cull = QRhiGraphicsPipeline::None;
+    shadowDesc.renderPass = m_shadowRp[0];
+    shadowDesc.sampleCount = 1;
+    m_shadowPipeline = createPipeline(shadowDesc);
+
+    m_shadowedPhongSrb = m_rhi->newShaderResourceBindings();
+    m_shadowedPhongSrb->setBindings({
+        QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+            0,
+            QRhiShaderResourceBinding::VertexStage |
+                QRhiShaderResourceBinding::FragmentStage,
+            m_frameUBO, sizeof(FrameUBOData)),
+        QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+            1, QRhiShaderResourceBinding::FragmentStage, m_materialUBO,
+            sizeof(MaterialUBOData)),
+        QRhiShaderResourceBinding::sampledTexture(
+            2, QRhiShaderResourceBinding::FragmentStage, m_shadowTexture[0],
+            m_shadowSampler),
+        QRhiShaderResourceBinding::sampledTexture(
+            9, QRhiShaderResourceBinding::FragmentStage, m_shadowTexture[1],
+            m_shadowSampler),
+        QRhiShaderResourceBinding::sampledTexture(
+            3, QRhiShaderResourceBinding::FragmentStage, m_diffuseTexture,
+            m_diffuseSampler),
+        QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+            4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
+            sizeof(SkinUBOData)),
+        QRhiShaderResourceBinding::sampledTexture(
+            5, QRhiShaderResourceBinding::FragmentStage,
+            m_defaultNormalTexture, m_diffuseSampler),
+        QRhiShaderResourceBinding::sampledTexture(
+            6, QRhiShaderResourceBinding::FragmentStage,
+            m_defaultMetalRoughTexture, m_diffuseSampler),
+        QRhiShaderResourceBinding::sampledTexture(
+            7, QRhiShaderResourceBinding::FragmentStage,
+            m_iblTexture ? m_iblTexture : m_envFallbackTexture, m_envSampler),
+        QRhiShaderResourceBinding::uniformBuffer(
+            8, QRhiShaderResourceBinding::FragmentStage, m_envUBO, 0,
+            sizeof(EnvironmentUBOData)),
+    });
+    m_shadowedPhongSrb->create();
+
+    PipelineDesc shadowedDesc;
+    shadowedDesc.vertShader = ":/shaders/shadowed_phong.vert.qsb";
+    shadowedDesc.fragShader = ":/shaders/shadowed_phong.frag.qsb";
+    shadowedDesc.layout = meshInputLayout();
+    shadowedDesc.srb = m_shadowedPhongSrb;
+    m_shadowedPhongPipeline = createPipeline(shadowedDesc);
+
+    PipelineDesc shadowedBlendDesc = shadowedDesc;
+    shadowedBlendDesc.blending = true;
+    shadowedBlendDesc.depthWrite = false;
+    m_shadowedPhongBlendPipeline = createPipeline(shadowedBlendDesc);
+}
+
+void RhiRenderer::destroyShadowPipelines() {
+    delete m_shadowedPhongBlendPipeline;
+    m_shadowedPhongBlendPipeline = nullptr;
+    delete m_shadowedPhongPipeline;
+    m_shadowedPhongPipeline = nullptr;
+    delete m_shadowedPhongSrb;
+    m_shadowedPhongSrb = nullptr;
+    delete m_shadowPipeline;
+    m_shadowPipeline = nullptr;
+    delete m_shadowSrb;
+    m_shadowSrb = nullptr;
+}
+
+void RhiRenderer::trimMemory(const QVector<RhiMesh*>& meshes) {
+    m_bufferPool.clear();
+
+    // 不在阴影模式时释放阴影贴图与阴影管线（Android 默认 1024px = 8MB，桌面 32MB）
+    if (m_renderMode != RenderMode::ShadowMapping && m_shadowTexture[0]) {
+        destroyShadowPipelines();
+        destroyShadowResources();
+        if (m_initialized) {
+            buildTextureSrbVariants();
+        }
+    }
+
+    if (!m_bloomEnabled && m_bloomColorA) {
+        destroyBloomResources();
+    }
+
+    if (!isPostEnabled() && m_sceneRt) {
+        destroyPipelines();
+        m_pipelineRp = nullptr;
+        destroySceneTarget();
+        if (m_initialized) {
+            buildAllPipelines();
+            buildTextureSrbVariants();
+        }
+    }
+
+    const bool keepOptional =
+        m_renderMode == RenderMode::Wireframe ||
+        m_renderMode == RenderMode::SplitScreen ||
+        m_renderMode == RenderMode::FaceNormals ||
+        m_renderMode == RenderMode::VertexNormals ||
+        m_displayStyle == DisplayStyle::Wireframe ||
+        m_displayStyle == DisplayStyle::WireShaded;
+    if (!keepOptional) {
+        for (RhiMesh* mesh : meshes) {
+            if (mesh) {
+                mesh->releaseOptionalBuffers();
+            }
+        }
+    }
 }
 
 QRhiVertexInputLayout RhiRenderer::meshInputLayout() {
@@ -406,13 +567,10 @@ void RhiRenderer::createShadowResources() {
     }
 
     for (int c = 0; c < kShadowCascades; ++c) {
-        m_shadowTexture[c] = m_rhi->newTexture(
-            QRhiTexture::D32F, QSize(size, size), 1,
-            QRhiTexture::RenderTarget);
-        if (!m_shadowTexture[c]->create()) {
+        m_shadowTexture[c] =
+            createDepthTextureWithFallback(m_rhi, QSize(size, size));
+        if (!m_shadowTexture[c]) {
             qWarning() << "Failed to create shadow texture" << c;
-            delete m_shadowTexture[c];
-            m_shadowTexture[c] = nullptr;
             destroyShadowResources();
             return;
         }
@@ -1112,10 +1270,9 @@ void RhiRenderer::ensureSceneTarget(const QSize& size) {
                                          QRhiTexture::RenderTarget);
     }
 
-    m_sceneDepth = m_rhi->newTexture(QRhiTexture::D32F, size, 1,
-                                     QRhiTexture::RenderTarget);
+    m_sceneDepth = createDepthTextureWithFallback(m_rhi, size);
 
-    if ((!colorCreated && !m_sceneColor->create()) || !m_sceneDepth->create()) {
+    if ((!colorCreated && !m_sceneColor->create()) || !m_sceneDepth) {
         qWarning() << "Failed to create post-processing scene textures";
         destroySceneTarget();
         return;
@@ -1169,7 +1326,12 @@ void RhiRenderer::createPostResources() {
         return;
     }
 
-    createBloomResources();
+    // 仅在开启 Bloom 时分配两张半分辨率离屏纹理
+    if (m_bloomEnabled) {
+        createBloomResources();
+    } else {
+        destroyBloomResources();
+    }
 
     m_postSrb = m_rhi->newShaderResourceBindings();
     m_postSrb->setBindings({
@@ -1663,75 +1825,8 @@ void RhiRenderer::buildAllPipelines() {
     axisDesc.cull = QRhiGraphicsPipeline::None;
     m_axisPipeline = createPipeline(axisDesc);
 
-    // ── 阴影 ────────────────────────────────────────────────
-    if (m_shadowTexture[0] && m_shadowTexture[1] && m_shadowRt[0] &&
-        m_shadowRt[1] && m_shadowRp[0]) {
-        m_shadowSrb = m_rhi->newShaderResourceBindings();
-        m_shadowSrb->setBindings({
-            QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage,
-                                                     m_shadowUBO),
-            QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
-                4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
-                sizeof(SkinUBOData)),
-        });
-        m_shadowSrb->create();
-
-        PipelineDesc shadowDesc;
-        shadowDesc.vertShader = ":/shaders/shadow_depth.vert.qsb";
-        shadowDesc.fragShader = ":/shaders/shadow_depth.frag.qsb";
-        shadowDesc.layout = meshInputLayout();
-        shadowDesc.srb = m_shadowSrb;
-        shadowDesc.depthOp = QRhiGraphicsPipeline::LessOrEqual;
-        shadowDesc.cull = QRhiGraphicsPipeline::None;
-        shadowDesc.renderPass = m_shadowRp[0];
-        shadowDesc.sampleCount = 1;
-        m_shadowPipeline = createPipeline(shadowDesc);
-
-        m_shadowedPhongSrb = m_rhi->newShaderResourceBindings();
-        m_shadowedPhongSrb->setBindings({
-            QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
-                0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage,
-                m_frameUBO, sizeof(FrameUBOData)),
-            QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
-                1, QRhiShaderResourceBinding::FragmentStage, m_materialUBO, sizeof(MaterialUBOData)),
-            QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
-                                                      m_shadowTexture[0], m_shadowSampler),
-            QRhiShaderResourceBinding::sampledTexture(9, QRhiShaderResourceBinding::FragmentStage,
-                                                      m_shadowTexture[1], m_shadowSampler),
-            QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
-                                                      m_diffuseTexture, m_diffuseSampler),
-            QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
-                4, QRhiShaderResourceBinding::VertexStage, m_skinUBO,
-                sizeof(SkinUBOData)),
-            QRhiShaderResourceBinding::sampledTexture(
-                5, QRhiShaderResourceBinding::FragmentStage,
-                m_defaultNormalTexture, m_diffuseSampler),
-            QRhiShaderResourceBinding::sampledTexture(
-                6, QRhiShaderResourceBinding::FragmentStage,
-                m_defaultMetalRoughTexture, m_diffuseSampler),
-            QRhiShaderResourceBinding::sampledTexture(
-                7, QRhiShaderResourceBinding::FragmentStage,
-                m_iblTexture ? m_iblTexture : m_envFallbackTexture,
-                m_envSampler),
-            QRhiShaderResourceBinding::uniformBuffer(
-                8, QRhiShaderResourceBinding::FragmentStage,
-                m_envUBO, 0,
-                sizeof(EnvironmentUBOData)),
-        });
-        m_shadowedPhongSrb->create();
-
-        PipelineDesc shadowedDesc;
-        shadowedDesc.vertShader = ":/shaders/shadowed_phong.vert.qsb";
-        shadowedDesc.fragShader = ":/shaders/shadowed_phong.frag.qsb";
-        shadowedDesc.layout = meshInputLayout();
-        shadowedDesc.srb = m_shadowedPhongSrb;
-        m_shadowedPhongPipeline = createPipeline(shadowedDesc);
-
-        PipelineDesc shadowedBlendDesc = shadowedDesc;
-        shadowedBlendDesc.blending = true;
-        shadowedBlendDesc.depthWrite = false;
-        m_shadowedPhongBlendPipeline = createPipeline(shadowedBlendDesc);
-    }
+    // ── 阴影（按需创建，见 buildShadowPipelines）──────────────
+    buildShadowPipelines();
 
     // ── 天空盒 ──────────────────────────────────────────────
     m_skyboxSrb = m_rhi->newShaderResourceBindings();
@@ -1901,10 +1996,7 @@ void RhiRenderer::destroyPipelines() {
     delete m_normalLinesSrb; m_normalLinesSrb = nullptr;
     delete m_axisPipeline; m_axisPipeline = nullptr;
     delete m_axisSrb; m_axisSrb = nullptr;
-    delete m_shadowPipeline; m_shadowPipeline = nullptr;
-    delete m_shadowSrb; m_shadowSrb = nullptr;
-    delete m_shadowedPhongPipeline; m_shadowedPhongPipeline = nullptr;
-    delete m_shadowedPhongSrb; m_shadowedPhongSrb = nullptr;
+    destroyShadowPipelines();
     delete m_skyboxPipeline; m_skyboxPipeline = nullptr;
     delete m_skyboxSrb; m_skyboxSrb = nullptr;
     delete m_selectionPipeline; m_selectionPipeline = nullptr;
@@ -2700,17 +2792,49 @@ void RhiRenderer::render(QRhiCommandBuffer* cb,
         m_envDirty = false;
     }
 
-    // 阴影贴图分辨率变更：重建阴影资源与相关 SRB/管线
-    if (m_shadowDirty && m_initialized) {
-        destroyPipelines();
+    // 阴影贴图分辨率变更 / 按需进入阴影模式：创建或重建阴影资源与管线
+    if (m_initialized && m_renderMode == RenderMode::ShadowMapping &&
+        (!m_shadowTexture[0] || m_shadowDirty)) {
+        destroyShadowPipelines();
         destroyShadowResources();
         createShadowResources();
-        buildAllPipelines();
+        buildShadowPipelines();
         buildTextureSrbVariants();
+        m_shadowDirty = false;
+    } else if (m_shadowDirty && m_initialized && m_shadowTexture[0]) {
+        destroyShadowPipelines();
+        destroyShadowResources();
         m_shadowDirty = false;
     }
 
     uploadMeshes(cb, meshes);
+
+    // 按当前渲染模式/显示风格懒创建线框边索引与法线线段缓冲
+    const bool needWireframe =
+        m_renderMode == RenderMode::Wireframe ||
+        m_renderMode == RenderMode::SplitScreen ||
+        m_displayStyle == DisplayStyle::Wireframe ||
+        m_displayStyle == DisplayStyle::WireShaded;
+    const bool needFaceNormals = (m_renderMode == RenderMode::FaceNormals);
+    const bool needVertexNormals = (m_renderMode == RenderMode::VertexNormals);
+    if (needWireframe || needFaceNormals || needVertexNormals) {
+        auto* optBatch = m_rhi->nextResourceUpdateBatch();
+        for (RhiMesh* mesh : meshes) {
+            if (!mesh) {
+                continue;
+            }
+            if (needWireframe) {
+                mesh->ensureLineBuffer(optBatch);
+            }
+            if (needFaceNormals) {
+                mesh->ensureNormalLineBuffer(optBatch, true);
+            }
+            if (needVertexNormals) {
+                mesh->ensureNormalLineBuffer(optBatch, false);
+            }
+        }
+        cb->resourceUpdate(optBatch);
+    }
 
     m_bufferPool.beginFrame();
     m_stats = RenderStats();

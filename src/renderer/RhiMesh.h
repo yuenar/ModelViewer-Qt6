@@ -77,6 +77,15 @@ class RhiMesh {
   /// @brief 释放 GPU 资源（保留 CPU 数据以便重新上传）
   void releaseGpu();
 
+  /// @brief 按需构建并上传线框边索引缓冲（仅线框/分屏模式需要）
+  void ensureLineBuffer(QRhiResourceUpdateBatch* batch);
+
+  /// @brief 按需构建并上传法线线段缓冲（仅法线可视化模式需要）
+  void ensureNormalLineBuffer(QRhiResourceUpdateBatch* batch, bool faceNormals);
+
+  /// @brief 释放可选的线框与法线线段 CPU/GPU 缓存（内存回收用）
+  void releaseOptionalBuffers();
+
   QRhiBuffer* vertexBuffer() const { return m_vbuf; }
   QRhiBuffer* indexBuffer() const { return m_ibuf; }
   int indexCount() const { return m_indexCount; }
@@ -218,6 +227,9 @@ class RhiMesh {
   QVector<quint32> m_lodIndices[kLodLevelCount];
   QVector<LineVertex> m_vertexNormalLines;
   QVector<LineVertex> m_faceNormalLines;
+  bool m_lineDirty = true;
+  bool m_vnormalDirty = true;
+  bool m_fnormalDirty = true;
 
   QString m_name;
   bool m_visible = true;

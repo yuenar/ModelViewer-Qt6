@@ -216,6 +216,8 @@ class RhiRenderer {
 
   void setRenderTarget(QRhiRenderTarget* rt);
   void rebuildPipelines();
+  /// @brief 主动回收可重建的 GPU/CPU 缓存（如后台切换或低内存警告）
+  void trimMemory(const QVector<RhiMesh*>& meshes);
 
   /// @brief 运行时着色器覆盖（资源路径 -> 磁盘 qsb 路径）
   void setShaderOverride(const QString& resourcePath, const QString& filePath);
@@ -412,6 +414,8 @@ class RhiRenderer {
   void destroyBuffers();
   void createShadowResources();
   void destroyShadowResources();
+  void buildShadowPipelines();
+  void destroyShadowPipelines();
   void createSkyboxGeometry(QRhiCommandBuffer* cb);
   void destroySkyboxGeometry();
   void createDiffuseTexture();
@@ -669,7 +673,11 @@ class RhiRenderer {
   QRhiSampler* m_shadowSampler = nullptr;
   QRhiTextureRenderTarget* m_shadowRt[kShadowCascades] = {nullptr, nullptr};
   QRhiRenderPassDescriptor* m_shadowRp[kShadowCascades] = {nullptr, nullptr};
+#if defined(PLATFORM_ANDROID)
+  int m_shadowResolution = 1024;
+#else
   int m_shadowResolution = 2048;
+#endif
   float m_shadowSoftness = 1.0f;
   bool m_shadowDebug = false;
   bool m_shadowDirty = false;

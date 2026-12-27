@@ -200,9 +200,12 @@ void MobileRhiItemRenderer::synchronize(QQuickRhiItem* item) {
     m_pendingUploadReset = true;
   }
 
-  // ⑤ 截图请求 / 截图交付
+  // ⑤ 截图请求 / 截图交付 / 内存回收请求
   if (m_bridge->takeScreenshotRequest()) {
     m_grabRequested = true;  // 本帧渲染完成后 readback
+  }
+  if (m_bridge->takeTrimMemoryRequest()) {
+    m_trimRequested = true;
   }
   if (!m_grabbedImage.isNull()) {
     m_bridge->deliverScreenshot(m_grabbedImage);
@@ -216,20 +219,28 @@ void MobileRhiItemRenderer::synchronize(QQuickRhiItem* item) {
 }
 
 void MobileRhiItemRenderer::render(QRhiCommandBuffer* cb) {
-  // 异步后端（Vulkan）上一帧 readback 已就绪：在此组装图像，
+  // readback 已就绪（GLES 与 Vulkan 统一走异步回调）：在此组装图像，
   // 下一次 synchronize() 交付给 Bridge（GUI 线程）
   if (m_readback && m_readbackReady) {
     const int bytes = m_readbackSize.width() * m_readbackSize.height() * 4;
     if (m_readbackSize.isValid() && m_readback->data.size() >= bytes) {
-      m_grabbedImage =
-          QImage(reinterpret_cast<const uchar*>(m_readback->data.constData()),
-                 m_readbackSize.width(), m_readbackSize.height(),
-                 QImage::Format_RGBA8888)
-              .copy();
+      QImage img(
+          reinterpret_cast<const uchar*>(m_readback->data.constData()),
+          m_readbackSize.width(), m_readbackSize.height(),
+          QImage::Format_RGBA8888);
+      // OpenGL ES 帧缓冲原点在左下角，读回像素需要垂直翻转
+      m_grabbedImage = (rhi() && rhi()->isYUpInFramebuffer())
+                           ? img.flipped(Qt::Vertical)
+                           : img.copy();
     }
     delete m_readback;
     m_readback = nullptr;
     m_readbackReady = false;
+  }
+
+  if (m_trimRequested && m_renderer) {
+    m_trimRequested = false;
+    m_renderer->trimMemory(m_meshes);
   }
 
   if (m_pendingInit || !m_renderer) {
@@ -303,22 +314,9 @@ bool MobileRhiItemRenderer::grabFrame(QRhiCommandBuffer* cb) {
   QRhiReadbackDescription desc;
   desc.setTexture(color);
 
-  if (rhi()->backend() == QRhi::OpenGLES2) {
-    // GL 后端：readback 在 resourceUpdate 时同步完成，直接取图
-    QRhiReadbackResult result;
-    batch->readBackTexture(desc, &result);
-    cb->resourceUpdate(batch);
-    if (result.data.size() >= size.width() * size.height() * 4) {
-      m_grabbedImage = QImage(
-          reinterpret_cast<const uchar*>(result.data.constData()),
-          size.width(), size.height(), QImage::Format_RGBA8888).copy();
-    }
-    // 图片在下一次 synchronize() 交给 Bridge（GUI 线程）保存
-    return true;
-  }
-
-  // Vulkan 等异步后端：数据在帧提交后到达，completed 回调只置位，
-  // 图像在下一帧 render() 开头组装（回调执行期间不能析构结果对象）
+  // 统一走堆分配的异步 readback：Qt RHI 在 GLES2 与 Vulkan 下都会
+  // 把 readBackTexture 延迟到 endFrame() 执行，使用栈局部对象会在 GLES2
+  // 触发 SIGSEGV (SEGV_ACCERR)。
   if (m_readback) {
     return false;  // 上一次 readback 仍在途，保留请求下一帧重试
   }

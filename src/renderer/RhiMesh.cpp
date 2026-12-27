@@ -229,24 +229,30 @@ void RhiMesh::rebuildCpuData(bool updateDerived) {
     m_cpuData.vertices = m_baseData.vertices;
     m_bvhDirty = true;
 
+    const bool hasTransform = !m_transform.isIdentity();
     if (m_skinned) {
         skinVertices();
     }
 
-    const QMatrix4x4 normalMatrix = m_transform.inverted().transposed();
-    for (auto& vertex : m_cpuData.vertices) {
-        vertex.position = m_transform.map(vertex.position);
-        vertex.normal = normalMatrix.mapVector(vertex.normal).normalized();
-        const QVector3D tangent =
-            normalMatrix.mapVector(vertex.tangent.toVector3D());
-        if (tangent.lengthSquared() > 1e-12f) {
-            vertex.tangent = QVector4D(tangent.normalized(),
-                                       vertex.tangent.w());
+    // 非蒙皮且单位变换时直接共享 m_baseData.vertices（Qt COW），
+    // 避免逐顶点写穿导致 CPU 顶点数组翻倍占用。
+    if (hasTransform) {
+        const QMatrix4x4 normalMatrix = m_transform.inverted().transposed();
+        for (auto& vertex : m_cpuData.vertices) {
+            vertex.position = m_transform.map(vertex.position);
+            vertex.normal = normalMatrix.mapVector(vertex.normal).normalized();
+            const QVector3D tangent =
+                normalMatrix.mapVector(vertex.tangent.toVector3D());
+            if (tangent.lengthSquared() > 1e-12f) {
+                vertex.tangent = QVector4D(tangent.normalized(),
+                                           vertex.tangent.w());
+            }
         }
     }
 
     m_cpuData.bbox = BoundingBox();
-    for (const auto& vertex : m_cpuData.vertices) {
+    const auto& verts = std::as_const(m_cpuData.vertices);
+    for (const auto& vertex : verts) {
         m_cpuData.bbox.expand(vertex.position);
     }
 
@@ -259,14 +265,23 @@ void RhiMesh::rebuildCpuData(bool updateDerived) {
     if (updateDerived) {
         rebuildDerivedData();
     } else {
-        // 蒙皮每帧更新：拓扑与 LOD 不变，只需刷新法线线段
-        buildNormalLines();
+        // 蒙皮每帧更新：拓扑与 LOD 不变，仅标记法线线段待按需重建
+        m_vnormalDirty = true;
+        m_fnormalDirty = true;
+        m_vertexNormalLines.clear();
+        m_faceNormalLines.clear();
+        destroyBuffer(&m_vnormalVbuf, QRhiBuffer::VertexBuffer,
+                      m_vnormalCapacity);
+        destroyBuffer(&m_fnormalVbuf, QRhiBuffer::VertexBuffer,
+                      m_fnormalCapacity);
+        m_vnormalCapacity = 0;
+        m_fnormalCapacity = 0;
     }
 }
 
 void RhiMesh::rebuildDerivedData() {
-    buildLineIndices();
-    buildNormalLines();
+    // 线框索引与法线线段改为按需构建/上传，降低默认模式内存与显存占用
+    releaseOptionalBuffers();
     buildLodIndices(1, 12);
     buildLodIndices(2, 6);
 }
@@ -494,27 +509,6 @@ void RhiMesh::upload(QRhiResourceUpdateBatch* batch) {
                               &m_ibufCapacity);
     }
 
-    const quint32 lineIbufSize = m_lineIndices.size() * sizeof(quint32);
-    if (lineIbufSize > 0 && !m_lineIbuf) {
-        m_lineIbuf = createBuffer(batch, QRhiBuffer::IndexBuffer,
-                                  m_lineIndices.constData(), lineIbufSize,
-                                  &m_lineIbufCapacity);
-    }
-
-    const quint32 vnormalSize = m_vertexNormalLines.size() * sizeof(LineVertex);
-    if (vnormalSize > 0 && !m_vnormalVbuf) {
-        m_vnormalVbuf = createBuffer(batch, QRhiBuffer::VertexBuffer,
-                                     m_vertexNormalLines.constData(),
-                                     vnormalSize, &m_vnormalCapacity);
-    }
-
-    const quint32 fnormalSize = m_faceNormalLines.size() * sizeof(LineVertex);
-    if (fnormalSize > 0 && !m_fnormalVbuf) {
-        m_fnormalVbuf = createBuffer(batch, QRhiBuffer::VertexBuffer,
-                                     m_faceNormalLines.constData(),
-                                     fnormalSize, &m_fnormalCapacity);
-    }
-
     for (int level = 0; level < kLodLevelCount; ++level) {
         const quint32 lodSize = m_lodIndices[level].size() * sizeof(quint32);
         if (lodSize > 0 && !m_lodIbuf[level]) {
@@ -525,6 +519,70 @@ void RhiMesh::upload(QRhiResourceUpdateBatch* batch) {
     }
 
     m_uploaded = true;
+}
+
+void RhiMesh::ensureLineBuffer(QRhiResourceUpdateBatch* batch) {
+    if (!m_rhi || !batch) {
+        return;
+    }
+    if (m_lineDirty) {
+        buildLineIndices();
+        m_lineDirty = false;
+    }
+    const quint32 lineIbufSize = m_lineIndices.size() * sizeof(quint32);
+    if (lineIbufSize > 0 && !m_lineIbuf) {
+        m_lineIbuf = createBuffer(batch, QRhiBuffer::IndexBuffer,
+                                  m_lineIndices.constData(), lineIbufSize,
+                                  &m_lineIbufCapacity);
+    }
+}
+
+void RhiMesh::ensureNormalLineBuffer(QRhiResourceUpdateBatch* batch,
+                                     bool faceNormals) {
+    if (!m_rhi || !batch) {
+        return;
+    }
+    if ((faceNormals && m_fnormalDirty) || (!faceNormals && m_vnormalDirty)) {
+        buildNormalLines();
+        m_vnormalDirty = false;
+        m_fnormalDirty = false;
+    }
+    if (faceNormals) {
+        const quint32 fnormalSize =
+            m_faceNormalLines.size() * sizeof(LineVertex);
+        if (fnormalSize > 0 && !m_fnormalVbuf) {
+            m_fnormalVbuf = createBuffer(batch, QRhiBuffer::VertexBuffer,
+                                         m_faceNormalLines.constData(),
+                                         fnormalSize, &m_fnormalCapacity);
+        }
+    } else {
+        const quint32 vnormalSize =
+            m_vertexNormalLines.size() * sizeof(LineVertex);
+        if (vnormalSize > 0 && !m_vnormalVbuf) {
+            m_vnormalVbuf = createBuffer(batch, QRhiBuffer::VertexBuffer,
+                                         m_vertexNormalLines.constData(),
+                                         vnormalSize, &m_vnormalCapacity);
+        }
+    }
+}
+
+void RhiMesh::releaseOptionalBuffers() {
+    destroyBuffer(&m_lineIbuf, QRhiBuffer::IndexBuffer, m_lineIbufCapacity);
+    destroyBuffer(&m_vnormalVbuf, QRhiBuffer::VertexBuffer, m_vnormalCapacity);
+    destroyBuffer(&m_fnormalVbuf, QRhiBuffer::VertexBuffer, m_fnormalCapacity);
+    m_lineIbufCapacity = 0;
+    m_vnormalCapacity = 0;
+    m_fnormalCapacity = 0;
+    m_lineIndices.clear();
+    m_lineIndices.squeeze();
+    m_vertexNormalLines.clear();
+    m_vertexNormalLines.squeeze();
+    m_faceNormalLines.clear();
+    m_faceNormalLines.squeeze();
+    m_lineIndexCount = 0;
+    m_lineDirty = true;
+    m_vnormalDirty = true;
+    m_fnormalDirty = true;
 }
 
 void RhiMesh::releaseGpu() {

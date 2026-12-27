@@ -54,6 +54,10 @@ class BufferPool {
   void clear();
 
   int cachedCount() const;
+  quint64 cachedBytes() const { return m_cachedBytes; }
+
+  void setMaxCachedBytes(quint64 maxBytes) { m_maxCachedBytes = maxBytes; }
+  quint64 maxCachedBytes() const { return m_maxCachedBytes; }
 
  private:
   static quint32 bucketSize(quint32 size) {
@@ -73,6 +77,12 @@ class BufferPool {
 
   QRhi* m_rhi = nullptr;
   quint64 m_frame = 0;
+  quint64 m_cachedBytes = 0;
+#if defined(PLATFORM_ANDROID)
+  quint64 m_maxCachedBytes = 16ULL * 1024 * 1024;
+#else
+  quint64 m_maxCachedBytes = 64ULL * 1024 * 1024;
+#endif
   QHash<quint64, QVector<Entry>> m_free;
 };
 

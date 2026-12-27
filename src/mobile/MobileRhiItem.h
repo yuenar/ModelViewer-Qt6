@@ -130,11 +130,12 @@ class MobileRhiItemRenderer : public QQuickRhiItemRenderer {
   // ── 截图 ──────────────────────────────────────────────────────
   bool m_grabRequested = false;
   QImage m_grabbedImage;
-  // 异步后端（Vulkan）的 readback：数据在帧提交后到达，completed 回调只置位，
-  // 图像在下一帧渲染线程内组装（避免在回调里析构自身）
+  // GLES 与 Vulkan 的 readBackTexture 均在 endFrame() 时完成，
+  // 必须堆分配并保活到 completed 回调触发后再组装图像（避免栈对象悬垂崩溃）
   QRhiReadbackResult* m_readback = nullptr;
   bool m_readbackReady = false;
   QSize m_readbackSize;
+  bool m_trimRequested = false;
 
   // ── FPS / 统计（约 1 秒窗口）──────────────────────────────────
   QElapsedTimer m_fpsTimer;

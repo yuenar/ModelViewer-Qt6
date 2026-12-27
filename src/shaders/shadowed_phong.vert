@@ -14,7 +14,7 @@ layout(std140, binding = 0) uniform FrameUBO {
     mat4 normalMatrix;
     vec3 lightPos;   float _p0;
     vec3 lightColor; float _p1;
-    vec3 viewPos;    float _p2;
+    vec3 viewPos;    float lightCount;
     mat4 lightSpace;
     mat4 shadowBias;
     vec4 lightPosition[8];

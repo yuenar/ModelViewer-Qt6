@@ -22,6 +22,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QPainter>
+#include <QPixmapCache>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QtConcurrent/QtConcurrentRun>
@@ -88,6 +89,30 @@ QString resolveScreenshotPath() {
   const QString fileName = QStringLiteral("modelviewer_%1.png").arg(stamp);
   return resolveOutputPath(QStringLiteral("Pictures"), fileName,
                            QStandardPaths::PicturesLocation);
+}
+
+/// @brief 读取系统总物理内存（MB），失败返回 0
+int detectDeviceTotalRamMB() {
+  QFile meminfo(QStringLiteral("/proc/meminfo"));
+  if (!meminfo.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    return 0;
+  }
+  // /proc/meminfo 为虚拟文件，size() 恒为 0，不能依赖 atEnd()
+  const QList<QByteArray> lines = meminfo.readAll().split('\n');
+  for (const QByteArray& line : lines) {
+    if (line.startsWith("MemTotal:")) {
+      const QList<QByteArray> parts = line.simplified().split(' ');
+      if (parts.size() >= 2) {
+        bool ok = false;
+        const qint64 kb = parts[1].toLongLong(&ok);
+        if (ok && kb > 0) {
+          return int(kb / 1024);
+        }
+      }
+      break;
+    }
+  }
+  return 0;
 }
 
 /// @brief 贴图按最长边限制缩放（不放大）
@@ -218,8 +243,25 @@ void MobileViewerBridge::loadSettings() {
   m_material.opacity = float(settings.value("mobile/opacity", 1.0).toDouble());
   m_light.intensity =
       float(settings.value("mobile/lightIntensity", 1.0).toDouble());
-  m_textureQuality =
-      qBound(0, settings.value("mobile/textureQuality", 1).toInt(), 2);
+  m_deviceTotalRamMB = detectDeviceTotalRamMB();
+  int defaultTexQuality = 1;
+  if (m_deviceTotalRamMB > 0 && m_deviceTotalRamMB <= 4096) {
+    m_textureBudgetBytes = 40LL * 1024 * 1024;
+    defaultTexQuality = 2;  // 512px
+  } else if (m_deviceTotalRamMB > 0 && m_deviceTotalRamMB <= 8192) {
+    m_textureBudgetBytes = 64LL * 1024 * 1024;
+    defaultTexQuality = 1;  // 1024px
+  } else {
+    m_textureBudgetBytes = 96LL * 1024 * 1024;
+    defaultTexQuality = 1;
+  }
+  m_textureQuality = qBound(
+      0, settings.value("mobile/textureQuality", defaultTexQuality).toInt(), 2);
+  qInfo().noquote() << QStringLiteral(
+                           "Device RAM: %1 MB, texture budget: %2 MB, quality: %3")
+                           .arg(m_deviceTotalRamMB)
+                           .arg(m_textureBudgetBytes / (1024 * 1024))
+                           .arg(m_textureQuality);
   const bool ortho = settings.value("mobile/orthographic", false).toBool();
   if (ortho) {
     m_camera.setProjectionType(ProjectionType::Orthographic);
@@ -352,10 +394,10 @@ void MobileViewerBridge::setMeshesInternal(QVector<CpuMesh> meshes,
   resetAnimationDeltas();
   emit animationChanged();
 
-  // ── 贴图预算：按质量上限与 96MB 预算逐级缩小最长边 ──────────
+  // ── 贴图预算：按设备总内存上限逐级缩小最长边 ──────────────────
   int maxDimension = m_textureQuality == 0 ? 2048
                      : (m_textureQuality == 1 ? 1024 : 512);
-  constexpr qint64 kTextureBudget = 96LL * 1024 * 1024;
+  const qint64 kTextureBudget = m_textureBudgetBytes;
   while (maxDimension > 256 &&
          projectedTextureBytes(meshes, maxDimension) > kTextureBudget) {
     maxDimension /= 2;
@@ -1132,6 +1174,12 @@ bool MobileViewerBridge::takeScreenshotRequest() {
   return requested;
 }
 
+bool MobileViewerBridge::takeTrimMemoryRequest() {
+  const bool requested = m_trimMemoryRequested;
+  m_trimMemoryRequested = false;
+  return requested;
+}
+
 QImage MobileViewerBridge::takePendingDiffuseTexture() {
   QImage image = m_pendingDiffuse;
   m_pendingDiffuse = QImage();
@@ -1302,8 +1350,10 @@ void MobileViewerBridge::setRenderPaused(bool paused) {
 void MobileViewerBridge::onApplicationStateChanged(
     Qt::ApplicationState state) {
   setRenderPaused(state != Qt::ApplicationActive);
-  // 退到后台时立即落盘，避免 250ms 合并窗口内被系统回收
+  // 退到后台时立即落盘并回收可重建缓存，避免 250ms 合并窗口内被系统回收
   if (state != Qt::ApplicationActive) {
     saveSettingsNow();
+    QPixmapCache::clear();
+    m_trimMemoryRequested = true;
   }
 }
